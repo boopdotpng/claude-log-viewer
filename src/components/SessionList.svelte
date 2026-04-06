@@ -3,6 +3,7 @@
   import type { SessionIndex, SessionMeta } from "../lib/types";
   import { decodeProject } from "../lib/format";
   import SessionCard from "./SessionCard.svelte";
+  import SearchBar from "./SearchBar.svelte";
 
   let { searchQuery = "" }: { searchQuery?: string } = $props();
 
@@ -66,6 +67,10 @@
 </script>
 
 <div>
+  <SearchBar query={searchQuery} />
+
+  <hr style="margin: 1rem 0;" />
+
   <div class="search-bar">
     <input
       type="search"
