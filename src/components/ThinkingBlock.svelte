@@ -1,9 +1,10 @@
 <script lang="ts">
-  // Placeholder — implemented in feat/ui-conversation
   let { content }: { content: string } = $props();
+
+  const charCount = $derived(content.length.toLocaleString("en-US"));
 </script>
 
 <details class="thinking-block">
-  <summary>Thinking ({content.length} chars)</summary>
+  <summary>Thinking ({charCount} chars)</summary>
   <pre>{content}</pre>
 </details>
