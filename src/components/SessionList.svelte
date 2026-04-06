@@ -108,8 +108,10 @@
   {:else if filtered().length === 0}
     <p style="color: var(--pico-muted-color);">No sessions match your filters.</p>
   {:else}
-    {#each filtered() as session (session.id)}
-      <SessionCard {session} />
-    {/each}
+    <div class="session-grid">
+      {#each filtered() as session (session.id)}
+        <SessionCard {session} />
+      {/each}
+    </div>
   {/if}
 </div>

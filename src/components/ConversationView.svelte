@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, onDestroy } from "svelte";
   import type { Session } from "../lib/types";
-  import { formatDate, formatDuration } from "../lib/format";
+  import { formatDate } from "../lib/format";
+  import { currentSession } from "../lib/sessionStore";
   import MessageTurn from "./MessageTurn.svelte";
 
   let { sessionId }: { sessionId: string } = $props();
@@ -9,10 +10,11 @@
   let session: Session | null = $state(null);
   let error: string | null = $state(null);
   let loading = $state(true);
+  let copied = $state(false);
 
   // Parse ?highlight=N from the hash query string
   function getHighlightIndex(): number | null {
-    const hash = window.location.hash; // e.g. "#/session/foo?highlight=3"
+    const hash = window.location.hash;
     const qIndex = hash.indexOf("?");
     if (qIndex === -1) return null;
     const params = new URLSearchParams(hash.slice(qIndex + 1));
@@ -23,16 +25,9 @@
   }
 
   let highlightIndex: number | null = $state(getHighlightIndex());
-
-  // Turn elements keyed by index for scroll-to
   let turnElements: Record<number, HTMLElement> = {};
 
-  function registerTurn(index: number, el: HTMLElement | null) {
-    if (el) turnElements[index] = el;
-  }
-
   $effect(() => {
-    // Re-parse highlight when sessionId changes (hash navigation)
     highlightIndex = getHighlightIndex();
   });
 
@@ -40,6 +35,7 @@
     loading = true;
     error = null;
     session = null;
+    currentSession.set(null);
 
     fetch(`./data/sessions/${sessionId}.json`)
       .then((r) => {
@@ -48,11 +44,10 @@
       })
       .then((data: Session) => {
         session = data;
+        currentSession.set(data.meta);
         loading = false;
-        // Scroll to highlighted turn after render
         if (highlightIndex !== null) {
           const idx = highlightIndex;
-          // Use a microtask to let Svelte flush the DOM
           setTimeout(() => {
             const el = turnElements[idx];
             if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -64,6 +59,18 @@
         loading = false;
       });
   });
+
+  onDestroy(() => {
+    currentSession.set(null);
+  });
+
+  function copyResume() {
+    if (!session) return;
+    navigator.clipboard.writeText(session.meta.resume_cmd).then(() => {
+      copied = true;
+      setTimeout(() => (copied = false), 1500);
+    });
+  }
 </script>
 
 {#if loading}
@@ -71,27 +78,27 @@
 {:else if error}
   <p class="error">Failed to load session: {error}</p>
 {:else if session}
-  <nav>
-    <a href="#/">&larr; Back to sessions</a>
-  </nav>
-
-  <header class="session-header">
-    <h2>{session.meta.slug ?? session.meta.id}</h2>
-    <div class="session-meta">
-      <span title="Working directory">📁 {session.meta.cwd}</span>
-      <span title="Start time">🕐 {formatDate(session.meta.start_ts)}</span>
-      <span title="Duration">⏱ {formatDuration(session.meta.start_ts, session.meta.end_ts)}</span>
-      <span title="Model">🤖 {session.meta.model}</span>
-      {#if session.meta.git_branch}
-        <span title="Branch">🌿 {session.meta.git_branch}</span>
-      {/if}
-      <span title="Turns">💬 {session.meta.turn_count} turns</span>
-    </div>
-    <div style="margin-top: 0.5rem">
-      <small>Resume: </small>
-      <code class="resume-cmd" title="Click to select">{session.meta.resume_cmd}</code>
-    </div>
-  </header>
+  <div class="session-meta-bar">
+    <span title="Working directory">{session.meta.cwd}</span>
+    <span class="meta-sep">&middot;</span>
+    <span title="Start time">{formatDate(session.meta.start_ts)}</span>
+    <span class="meta-sep">&middot;</span>
+    <span title="Model">{session.meta.model}</span>
+    {#if session.meta.git_branch}
+      <span class="meta-sep">&middot;</span>
+      <span title="Branch">{session.meta.git_branch}</span>
+    {/if}
+    <span class="meta-sep">&middot;</span>
+    <button
+      type="button"
+      class="resume-copy-btn"
+      class:copied
+      onclick={copyResume}
+      title="Copy resume command"
+    >
+      {#if copied}copied!{:else}resume cmd{/if}
+    </button>
+  </div>
 
   <div class="turns">
     {#each session.turns as turn (turn.index)}

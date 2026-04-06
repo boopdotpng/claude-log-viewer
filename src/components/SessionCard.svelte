@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SessionMeta } from "../lib/types";
   import { navigate } from "../lib/router";
-  import { formatDate, formatDuration, decodeProject } from "../lib/format";
+  import { formatDuration, decodeProject } from "../lib/format";
 
   let { session }: { session: SessionMeta } = $props();
 
@@ -9,16 +9,15 @@
     session.slug ?? session.id.slice(0, 8) + "…"
   );
 
-  const dateStart = $derived(formatDate(session.start_ts));
-  const dateEnd = $derived(
-    new Date(session.end_ts).toLocaleTimeString("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
+  const shortDate = $derived(
+    new Date(session.start_ts).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
     })
   );
+
   const duration = $derived(formatDuration(session.start_ts, session.end_ts));
-  // projectPath is displayed via the cwd field directly; kept for potential future use
-  const _projectPath = $derived(decodeProject(session.project));
+  const project = $derived(decodeProject(session.project));
 
   let copied = $state(false);
 
@@ -26,7 +25,7 @@
     navigate(`/session/${session.id}`);
   }
 
-  function handleResumeClick(e: MouseEvent | KeyboardEvent) {
+  function handleCopy(e: MouseEvent | KeyboardEvent) {
     e.stopPropagation();
     navigator.clipboard.writeText(session.resume_cmd).then(() => {
       copied = true;
@@ -37,35 +36,38 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
 <article
-  class="session-card"
+  class="grid-card"
   onclick={handleCardClick}
   role="button"
   tabindex="0"
   onkeydown={(e) => e.key === "Enter" && handleCardClick()}
 >
-  <h3>{title}</h3>
-  <div class="session-meta">
-    <span title="Working directory">&#128193; {session.cwd}</span>
-    <span title="Date range">
-      &#128336; {dateStart} &rarr; {dateEnd}
-      <small>({duration})</small>
-    </span>
-    {#if session.git_branch}
-      <span title="Git branch">&#10135; {session.git_branch}</span>
-    {/if}
-    <span title="Model">{session.model}</span>
-    <span title="Turn count">{session.turn_count} turns</span>
-  </div>
-  <div style="margin-top: 0.6rem; display: flex; align-items: center; gap: 0.5rem;">
+  <div class="grid-card-top">
+    <h3 class="grid-card-title">{title}</h3>
     <button
       type="button"
-      class="resume-cmd"
-      onclick={handleResumeClick}
-      title="Click to copy resume command"
-      style="border: none; background: var(--pico-card-background-color);"
-    >{session.resume_cmd}</button>
-    {#if copied}
-      <small style="color: var(--pico-primary);">copied!</small>
-    {/if}
+      class="grid-copy-btn"
+      class:copied
+      onclick={handleCopy}
+      title="Copy resume command"
+    >
+      {#if copied}&#10003;{:else}&#9112;{/if}
+    </button>
   </div>
+
+  <span class="grid-card-project" title={session.cwd}>{project}</span>
+
+  {#if session.git_branch}
+    <span class="grid-card-branch" title="Git branch">&#10135; {session.git_branch}</span>
+  {/if}
+
+  <div class="grid-card-footer">
+    <span class="grid-card-date">{shortDate}</span>
+    <span class="grid-card-dot"></span>
+    <span class="grid-card-duration">{duration}</span>
+    <span class="grid-card-dot"></span>
+    <span class="grid-card-turns">{session.turn_count} turns</span>
+  </div>
+
+  <span class="grid-card-model">{session.model}</span>
 </article>
