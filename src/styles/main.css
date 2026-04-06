@@ -1,0 +1,179 @@
+@import "@picocss/pico/css/pico.min.css";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+/* Session cards */
+.session-card {
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  padding: 1rem;
+  margin-bottom: 0.75rem;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.session-card:hover {
+  border-color: var(--pico-primary);
+}
+
+.session-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  font-size: 0.85rem;
+  color: var(--pico-muted-color);
+}
+
+/* Conversation */
+.turn {
+  margin-bottom: 2rem;
+}
+
+.user-message {
+  background: var(--pico-card-background-color);
+  border-left: 3px solid var(--pico-primary);
+  padding: 0.75rem 1rem;
+  border-radius: var(--pico-border-radius);
+  margin-bottom: 0.75rem;
+}
+
+.assistant-response {
+  padding-left: 0.5rem;
+}
+
+/* Tool chips */
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  font-family: var(--pico-font-family-monospace);
+  background: color-mix(in srgb, var(--chip-color, #888) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--chip-color, #888) 40%, transparent);
+  margin: 0.2rem 0.15rem;
+}
+
+.tool-chip .tool-name {
+  font-weight: 600;
+}
+
+.tool-chip .tool-summary {
+  opacity: 0.8;
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Collapsible blocks */
+details.thinking-block,
+details.subagent-block {
+  margin: 0.5rem 0;
+  border: 1px solid var(--pico-muted-border-color);
+  border-radius: var(--pico-border-radius);
+  padding: 0.5rem 0.75rem;
+}
+
+details.thinking-block summary,
+details.subagent-block summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--pico-muted-color);
+}
+
+details.thinking-block pre {
+  white-space: pre-wrap;
+  font-size: 0.8rem;
+  max-height: 400px;
+  overflow-y: auto;
+}
+
+details.subagent-block .subagent-output {
+  font-size: 0.9rem;
+  padding-top: 0.5rem;
+}
+
+/* Resume command */
+.resume-cmd {
+  font-family: var(--pico-font-family-monospace);
+  font-size: 0.8rem;
+  background: var(--pico-card-background-color);
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: all;
+}
+
+/* Search */
+.search-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.search-bar input {
+  flex: 1;
+  margin: 0;
+}
+
+.search-bar .mode-toggle {
+  white-space: nowrap;
+}
+
+.search-results {
+  margin-bottom: 2rem;
+}
+
+.search-result {
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  cursor: pointer;
+}
+
+.search-result:hover {
+  background: var(--pico-card-background-color);
+}
+
+/* Filters */
+.filters {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.filters select {
+  margin: 0;
+  width: auto;
+}
+
+/* Highlight turn from search */
+.turn.highlighted {
+  outline: 2px solid var(--pico-primary);
+  outline-offset: 4px;
+  border-radius: var(--pico-border-radius);
+}
+
+/* Header */
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+}
