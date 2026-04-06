@@ -1,16 +1,23 @@
 <script lang="ts">
-  // Placeholder — implemented in feat/ui-conversation
+  import { marked } from "marked";
+
+  marked.setOptions({ breaks: true });
+
   let { description, agentType, finalOutput }: {
     description: string;
     agentType: string;
     finalOutput: string | null;
   } = $props();
+
+  const renderedOutput = $derived(
+    finalOutput ? marked(finalOutput) as string : null
+  );
 </script>
 
 <details class="subagent-block">
   <summary>Subagent: {description} [{agentType}]</summary>
-  {#if finalOutput}
-    <div class="subagent-output">{finalOutput}</div>
+  {#if renderedOutput}
+    <div class="subagent-output">{@html renderedOutput}</div>
   {:else}
     <em>No output captured</em>
   {/if}
