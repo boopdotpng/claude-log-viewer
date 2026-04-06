@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { SessionMeta } from "../lib/types";
   import { navigate } from "../lib/router";
-  import { formatTokenCount } from "../lib/format";
+  import { formatDuration, decodeProject } from "../lib/format";
 
   let { session }: { session: SessionMeta } = $props();
 
@@ -9,11 +9,15 @@
     session.title ?? session.slug ?? session.id.slice(0, 8) + "…"
   );
 
-  const truncatedCmd = $derived(
-    session.resume_cmd.length > 60
-      ? session.resume_cmd.slice(0, 60) + "…"
-      : session.resume_cmd
+  const shortDate = $derived(
+    new Date(session.start_ts).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    })
   );
+
+  const duration = $derived(formatDuration(session.start_ts, session.end_ts));
+  const project = $derived(decodeProject(session.project));
 
   let copied = $state(false);
 
@@ -32,18 +36,17 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
 <article
-  class="session-card"
+  class="grid-card"
   onclick={handleCardClick}
   role="button"
   tabindex="0"
   onkeydown={(e) => e.key === "Enter" && handleCardClick()}
 >
-  <div class="card-header">
-    <h3>{title}</h3>
-    <span class="card-meta">{session.turn_count} turns</span>
+  <div class="grid-card-top">
+    <h3 class="grid-card-title">{title}</h3>
     <button
       type="button"
-      class="copy-btn"
+      class="grid-copy-btn"
       class:copied
       onclick={handleCopy}
       title="Copy resume command"
@@ -51,21 +54,20 @@
       {#if copied}&#10003;{:else}&#9112;{/if}
     </button>
   </div>
-  {#if session.summary}
-    <p class="card-summary">{session.summary}</p>
+
+  <span class="grid-card-project" title={session.cwd}>{project}</span>
+
+  {#if session.git_branch}
+    <span class="grid-card-branch" title="Git branch">&#10135; {session.git_branch}</span>
   {/if}
-  <div class="card-bottom">
-    <code class="card-resume-cmd">{truncatedCmd}</code>
-    {#if session.usage}
-      <span class="card-tokens">
-        <span title="Cache read">{formatTokenCount(session.usage.cache_read_input_tokens)} read</span>
-        <span class="sep">/</span>
-        <span title="Cache write">{formatTokenCount(session.usage.cache_creation_input_tokens)} write</span>
-        <span class="sep">/</span>
-        <span title="Input">{formatTokenCount(session.usage.input_tokens)} in</span>
-        <span class="sep">/</span>
-        <span title="Output">{formatTokenCount(session.usage.output_tokens)} out</span>
-      </span>
-    {/if}
+
+  <div class="grid-card-footer">
+    <span class="grid-card-date">{shortDate}</span>
+    <span class="grid-card-dot"></span>
+    <span class="grid-card-duration">{duration}</span>
+    <span class="grid-card-dot"></span>
+    <span class="grid-card-turns">{session.turn_count} turns</span>
   </div>
+
+  <span class="grid-card-model">{session.model}</span>
 </article>

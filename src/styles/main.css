@@ -15,85 +15,68 @@
 }
 
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
 }
 
 body {
-  max-width: 960px;
+  max-width: 1400px;
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 1rem 1.5rem;
   font-size: 0.95rem;
 }
 
-/* ─── Header ─── */
-header {
+/* ─── Session grid ─── */
+.session-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0.6rem;
+}
+
+/* ─── Grid card ─── */
+.grid-card {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  margin-bottom: 2rem;
-  padding-bottom: 1.25rem;
-  border-bottom: 1px solid var(--pico-muted-border-color);
-}
-
-header h1 {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-header h1 a {
-  text-decoration: none;
-  color: var(--pico-color);
-  transition: color 0.15s;
-}
-
-header h1 a:hover {
-  color: var(--pico-primary);
-}
-
-/* ─── Session cards ─── */
-.session-card {
+  flex-direction: column;
+  gap: 0.3rem;
   background: var(--pico-card-background-color);
   border: 1px solid var(--pico-muted-border-color);
   border-radius: var(--pico-border-radius);
-  padding: 0.9rem 1.15rem;
-  margin-bottom: 0.5rem;
+  padding: 0.75rem 0.85rem;
   cursor: pointer;
   transition: border-color 0.2s, box-shadow 0.2s;
+  aspect-ratio: 1 / 0.85;
+  overflow: hidden;
   position: relative;
 }
 
-.session-card:hover {
+.grid-card:hover {
   border-color: color-mix(in srgb, var(--pico-primary) 60%, transparent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--pico-primary) 12%, transparent);
 }
 
-.card-header {
+.grid-card-top {
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
+  align-items: flex-start;
+  gap: 0.4rem;
 }
 
-.session-card h3 {
+.grid-card-title {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 0.82rem;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
 }
 
-.card-meta {
-  font-size: 0.75rem;
-  color: var(--pico-muted-color);
-  white-space: nowrap;
-  margin-left: auto;
-}
-
-.copy-btn {
+.grid-copy-btn {
   all: unset;
   cursor: pointer;
-  font-size: 0.75rem;
-  padding: 0.15rem 0.35rem;
+  font-size: 0.7rem;
+  padding: 0.1rem 0.25rem;
   border-radius: 4px;
   color: var(--pico-muted-color);
   opacity: 0;
@@ -101,51 +84,59 @@ header h1 a:hover {
   flex-shrink: 0;
 }
 
-.session-card:hover .copy-btn {
+.grid-card:hover .grid-copy-btn {
   opacity: 1;
 }
 
-.copy-btn:hover {
+.grid-copy-btn:hover {
   color: var(--pico-primary);
   background: color-mix(in srgb, var(--pico-primary) 12%, transparent);
 }
 
-.copy-btn.copied {
+.grid-copy-btn.copied {
   color: #6ec77a;
   opacity: 1;
 }
 
-/* ─── Toolbar ─── */
-.toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
+.grid-card-project {
+  font-size: 0.7rem;
+  color: var(--pico-muted-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.toolbar-row {
+.grid-card-branch {
+  font-size: 0.68rem;
+  color: var(--pico-muted-color);
+  opacity: 0.75;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grid-card-footer {
   display: flex;
-  gap: 0.5rem;
   align-items: center;
+  gap: 0.35rem;
+  font-size: 0.68rem;
+  color: var(--pico-muted-color);
+  margin-top: auto;
   flex-wrap: wrap;
 }
 
-.toolbar-row input[type="search"] {
-  flex: 1;
-  margin: 0;
-  min-width: 180px;
+.grid-card-dot::before {
+  content: "·";
+  opacity: 0.5;
 }
 
-.toolbar-row select {
-  margin: 0;
-  width: auto;
-}
-
-.toolbar-row label {
-  margin: 0;
-  font-size: 0.8rem;
-  white-space: nowrap;
+.grid-card-model {
+  font-size: 0.62rem;
   color: var(--pico-muted-color);
+  opacity: 0.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .toolbar-row .count {
@@ -379,4 +370,99 @@ details.subagent-block .subagent-output {
 .filters select {
   margin: 0;
   width: auto;
+}
+
+/* ─── Header: home page ─── */
+.header-home {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.25rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.header-home h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+/* ─── Header: session page ─── */
+.header-session {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding-bottom: 0.5rem;
+  margin-bottom: 0;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+}
+
+.back-arrow {
+  text-decoration: none;
+  color: var(--pico-muted-color);
+  font-size: 1rem;
+  line-height: 1;
+  flex-shrink: 0;
+  transition: color 0.15s;
+}
+
+.back-arrow:hover {
+  color: var(--pico-primary);
+}
+
+.session-nav-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.session-nav-stats {
+  margin-left: auto;
+  font-size: 0.72rem;
+  color: var(--pico-muted-color);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ─── Session meta bar ─── */
+.session-meta-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0;
+  margin-bottom: 1rem;
+  font-size: 0.72rem;
+  color: var(--pico-muted-color);
+  flex-wrap: wrap;
+}
+
+.session-meta-bar .meta-sep {
+  opacity: 0.35;
+}
+
+.resume-copy-btn {
+  all: unset;
+  cursor: pointer;
+  font-size: 0.68rem;
+  font-family: var(--pico-font-family-monospace);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  color: var(--pico-muted-color);
+  background: color-mix(in srgb, var(--pico-muted-color) 10%, transparent);
+  transition: color 0.15s, background 0.15s;
+}
+
+.resume-copy-btn:hover {
+  color: var(--pico-primary);
+  background: color-mix(in srgb, var(--pico-primary) 12%, transparent);
+}
+
+.resume-copy-btn.copied {
+  color: #6ec77a;
 }
