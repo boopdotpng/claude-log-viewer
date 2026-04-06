@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Session } from "../lib/types";
-  import { formatDate, formatDuration } from "../lib/format";
+  import { formatDate, formatDuration, formatTokenCount } from "../lib/format";
   import MessageTurn from "./MessageTurn.svelte";
 
   let { sessionId }: { sessionId: string } = $props();
@@ -75,22 +75,27 @@
     <a href="#/">&larr; Back to sessions</a>
   </nav>
 
-  <header class="session-header">
-    <h2>{session.meta.slug ?? session.meta.id}</h2>
-    <div class="session-meta">
-      <span title="Working directory">📁 {session.meta.cwd}</span>
-      <span title="Start time">🕐 {formatDate(session.meta.start_ts)}</span>
-      <span title="Duration">⏱ {formatDuration(session.meta.start_ts, session.meta.end_ts)}</span>
-      <span title="Model">🤖 {session.meta.model}</span>
-      {#if session.meta.git_branch}
-        <span title="Branch">🌿 {session.meta.git_branch}</span>
-      {/if}
-      <span title="Turns">💬 {session.meta.turn_count} turns</span>
+  <header class="session-detail-header">
+    <h2 class="session-title">{session.meta.title ?? session.meta.slug ?? session.meta.id}</h2>
+    <div class="session-stats">
+      <span>{formatDate(session.meta.start_ts)}</span>
+      <span class="stat-sep">&middot;</span>
+      <span>{session.meta.turn_count} turns</span>
+      <span class="stat-sep">&middot;</span>
+      <span>{formatDuration(session.meta.start_ts, session.meta.end_ts)}</span>
     </div>
-    <div style="margin-top: 0.5rem">
-      <small>Resume: </small>
-      <code class="resume-cmd" title="Click to select">{session.meta.resume_cmd}</code>
-    </div>
+    <code class="resume-cmd" title="Click to select">{session.meta.resume_cmd}</code>
+    {#if session.meta.usage}
+      <div class="session-tokens">
+        <span title="Cache read tokens">{formatTokenCount(session.meta.usage.cache_read_input_tokens)} cache read</span>
+        <span class="stat-sep">&middot;</span>
+        <span title="Cache write tokens">{formatTokenCount(session.meta.usage.cache_creation_input_tokens)} cache write</span>
+        <span class="stat-sep">&middot;</span>
+        <span title="Input tokens">{formatTokenCount(session.meta.usage.input_tokens)} input</span>
+        <span class="stat-sep">&middot;</span>
+        <span title="Output tokens">{formatTokenCount(session.meta.usage.output_tokens)} output</span>
+      </div>
+    {/if}
   </header>
 
   <div class="turns">

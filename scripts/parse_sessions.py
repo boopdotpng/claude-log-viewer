@@ -108,6 +108,16 @@ def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
     git_branch = None
     start_ts = None
     end_ts = None
+    usage_totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
+
+    # Track last usage per message.id to deduplicate streaming chunks.
+    # output_tokens accumulates across chunks; the last chunk has the final count.
+    per_msg_usage: dict[str, dict] = {}
 
     for obj in raw_lines:
         # Collect slug from any line that has it
@@ -131,11 +141,20 @@ def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
             if obj.get("gitBranch") and not git_branch:
                 git_branch = obj["gitBranch"]
 
-        # model from assistant messages
+        # model and token usage from assistant messages
         if obj.get("type") == "assistant":
-            m = obj.get("message", {}).get("model")
+            msg = obj.get("message", {})
+            m = msg.get("model")
             if m and m != "<synthetic>" and not model:
                 model = m
+            msg_id = msg.get("id")
+            usage = msg.get("usage")
+            if msg_id and usage and isinstance(usage, dict):
+                per_msg_usage[msg_id] = usage  # last chunk wins
+
+    for usage in per_msg_usage.values():
+        for field in usage_totals:
+            usage_totals[field] += usage.get(field, 0) or 0
 
     # --- Build an index of tool_use_id -> agentId from user messages with toolUseResult ---
     # Also collect toolUseResult content indexed by tool_use_id for subagent final outputs
@@ -419,6 +438,7 @@ def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
         "end_ts": end_ts,
         "turn_count": len(turns),
         "resume_cmd": f"cd {cwd} && claude -r {session_id}" if cwd else f"claude -r {session_id}",
+        "usage": usage_totals,
     }
 
     return {"meta": meta, "turns": turns}
@@ -477,9 +497,25 @@ def main():
 
     all_metas = []
     processed = 0
+    cached = 0
     skipped = 0
 
     for i, (jsonl_path, project_decoded) in enumerate(all_jsonl, 1):
+        session_out = sessions_output_dir / f"{jsonl_path.stem}.json"
+
+        # Cache: if output JSON exists and is newer than source JSONL, reuse it
+        if session_out.exists() and session_out.stat().st_mtime >= jsonl_path.stat().st_mtime:
+            try:
+                with open(session_out, encoding="utf-8") as f:
+                    existing = json.load(f)
+                meta = existing.get("meta")
+                if meta and meta.get("turn_count"):
+                    all_metas.append(meta)
+                    cached += 1
+                    continue
+            except (json.JSONDecodeError, OSError):
+                pass  # re-parse on error
+
         if total > 1:
             print(f"Processing session {i}/{total}: {jsonl_path.stem}")
 
@@ -503,7 +539,6 @@ def main():
             continue
 
         # Write individual session file
-        session_out = sessions_output_dir / f"{meta['id']}.json"
         with open(session_out, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
 
@@ -522,7 +557,7 @@ def main():
     with open(index_out, "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=2)
 
-    print(f"\nDone: {processed} sessions written, {skipped} skipped")
+    print(f"\nDone: {processed} parsed, {cached} cached, {skipped} skipped")
     print(f"Output: {output_dir}")
 
 

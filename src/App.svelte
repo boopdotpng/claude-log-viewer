@@ -14,7 +14,7 @@
 
 <div class="container">
   <header>
-    <h1><a href="#/" style="text-decoration: none; color: inherit;">Claude Log Viewer</a></h1>
+    <h1><a href="#/">Claude Log Viewer</a></h1>
   </header>
 
   {#if route.page === "home" || route.page === "search"}

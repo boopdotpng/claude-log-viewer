@@ -1,24 +1,19 @@
 <script lang="ts">
   import type { SessionMeta } from "../lib/types";
   import { navigate } from "../lib/router";
-  import { formatDate, formatDuration, decodeProject } from "../lib/format";
+  import { formatTokenCount } from "../lib/format";
 
   let { session }: { session: SessionMeta } = $props();
 
   const title = $derived(
-    session.slug ?? session.id.slice(0, 8) + "…"
+    session.title ?? session.slug ?? session.id.slice(0, 8) + "…"
   );
 
-  const dateStart = $derived(formatDate(session.start_ts));
-  const dateEnd = $derived(
-    new Date(session.end_ts).toLocaleTimeString("en-US", {
-      hour: "2-digit",
-      minute: "2-digit",
-    })
+  const truncatedCmd = $derived(
+    session.resume_cmd.length > 60
+      ? session.resume_cmd.slice(0, 60) + "…"
+      : session.resume_cmd
   );
-  const duration = $derived(formatDuration(session.start_ts, session.end_ts));
-  // projectPath is displayed via the cwd field directly; kept for potential future use
-  const _projectPath = $derived(decodeProject(session.project));
 
   let copied = $state(false);
 
@@ -26,7 +21,7 @@
     navigate(`/session/${session.id}`);
   }
 
-  function handleResumeClick(e: MouseEvent | KeyboardEvent) {
+  function handleCopy(e: MouseEvent | KeyboardEvent) {
     e.stopPropagation();
     navigator.clipboard.writeText(session.resume_cmd).then(() => {
       copied = true;
@@ -43,29 +38,34 @@
   tabindex="0"
   onkeydown={(e) => e.key === "Enter" && handleCardClick()}
 >
-  <h3>{title}</h3>
-  <div class="session-meta">
-    <span title="Working directory">&#128193; {session.cwd}</span>
-    <span title="Date range">
-      &#128336; {dateStart} &rarr; {dateEnd}
-      <small>({duration})</small>
-    </span>
-    {#if session.git_branch}
-      <span title="Git branch">&#10135; {session.git_branch}</span>
-    {/if}
-    <span title="Model">{session.model}</span>
-    <span title="Turn count">{session.turn_count} turns</span>
-  </div>
-  <div style="margin-top: 0.6rem; display: flex; align-items: center; gap: 0.5rem;">
+  <div class="card-header">
+    <h3>{title}</h3>
+    <span class="card-meta">{session.turn_count} turns</span>
     <button
       type="button"
-      class="resume-cmd"
-      onclick={handleResumeClick}
-      title="Click to copy resume command"
-      style="border: none; background: var(--pico-card-background-color);"
-    >{session.resume_cmd}</button>
-    {#if copied}
-      <small style="color: var(--pico-primary);">copied!</small>
+      class="copy-btn"
+      class:copied
+      onclick={handleCopy}
+      title="Copy resume command"
+    >
+      {#if copied}&#10003;{:else}&#9112;{/if}
+    </button>
+  </div>
+  {#if session.summary}
+    <p class="card-summary">{session.summary}</p>
+  {/if}
+  <div class="card-bottom">
+    <code class="card-resume-cmd">{truncatedCmd}</code>
+    {#if session.usage}
+      <span class="card-tokens">
+        <span title="Cache read">{formatTokenCount(session.usage.cache_read_input_tokens)} read</span>
+        <span class="sep">/</span>
+        <span title="Cache write">{formatTokenCount(session.usage.cache_creation_input_tokens)} write</span>
+        <span class="sep">/</span>
+        <span title="Input">{formatTokenCount(session.usage.input_tokens)} in</span>
+        <span class="sep">/</span>
+        <span title="Output">{formatTokenCount(session.usage.output_tokens)} out</span>
+      </span>
     {/if}
   </div>
 </article>

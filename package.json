@@ -4,11 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "bun run parse && bun run titles && bun run embed && vite build",
     "preview": "vite preview",
     "parse": "python3 scripts/parse_sessions.py --claude-dir ~/.claude/projects --output public/data/",
     "embed": "cd /home/boop/web/torch-embedding && .venv/bin/python embed_sessions.py --sessions-dir /home/boop/web/claude-log-viewer/public/data/sessions/ --output /home/boop/web/claude-log-viewer/public/data/search/",
-    "build:all": "bun run parse && bun run embed && bun run build"
+    "titles": "cd /home/boop/web/torch-embedding && .venv/bin/python generate_titles.py",
+    "build:all": "bun run parse && bun run titles && bun run embed && bun run build"
   },
   "dependencies": {
     "@picocss/pico": "^2.0.0",

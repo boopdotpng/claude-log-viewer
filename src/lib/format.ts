@@ -22,6 +22,12 @@ export function decodeProject(encoded: string): string {
   return encoded.replace(/^-/, "/").replace(/-/g, "/");
 }
 
+export function formatTokenCount(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1_000)}K`;
+  return String(n);
+}
+
 export function toolColor(name: string): string {
   const colors: Record<string, string> = {
     Bash: "#e8a838",

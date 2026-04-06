@@ -3,9 +3,17 @@ export interface SessionIndex {
   generated_at: string;
 }
 
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_input_tokens: number;
+  cache_creation_input_tokens: number;
+}
+
 export interface SessionMeta {
   id: string;
   slug: string | null;
+  title: string | null;
   project: string;
   cwd: string;
   git_branch: string;
@@ -14,6 +22,8 @@ export interface SessionMeta {
   end_ts: string;
   turn_count: number;
   resume_cmd: string;
+  summary: string | null;
+  usage?: Usage;
 }
 
 export interface Session {
@@ -63,6 +73,7 @@ export interface SearchChunk {
   turn_index: number;
   preview: string;
   session_slug: string | null;
+  session_title: string | null;
 }
 
 export type Route =
