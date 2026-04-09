@@ -25,6 +25,11 @@ body {
   font-size: 0.95rem;
 }
 
+/* ─── Inline code ─── */
+code, kbd, samp {
+  padding: 0.1rem 0.3rem;
+}
+
 /* ─── Session grid ─── */
 .session-grid {
   display: grid;
@@ -43,8 +48,6 @@ body {
   padding: 0.75rem 0.85rem;
   cursor: pointer;
   transition: border-color 0.2s, box-shadow 0.2s;
-  aspect-ratio: 1 / 0.85;
-  overflow: hidden;
   position: relative;
 }
 
@@ -59,70 +62,135 @@ body {
   gap: 0.4rem;
 }
 
+.grid-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.grid-card-heading {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+}
+
 .grid-card-title {
   margin: 0;
   font-size: 0.82rem;
   font-weight: 600;
   line-height: 1.35;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  flex: 1;
   min-width: 0;
+  flex: 1 1 120px;
 }
 
-.grid-copy-btn {
-  all: unset;
-  cursor: pointer;
-  font-size: 0.7rem;
-  padding: 0.1rem 0.25rem;
-  border-radius: 4px;
-  color: var(--pico-muted-color);
-  opacity: 0;
-  transition: opacity 0.15s, color 0.15s, background 0.15s;
-  flex-shrink: 0;
-}
-
-.grid-card:hover .grid-copy-btn {
-  opacity: 1;
-}
-
-.grid-copy-btn:hover {
-  color: var(--pico-primary);
-  background: color-mix(in srgb, var(--pico-primary) 12%, transparent);
-}
-
-.grid-copy-btn.copied {
-  color: #6ec77a;
-  opacity: 1;
-}
-
-.grid-card-project {
-  font-size: 0.7rem;
-  color: var(--pico-muted-color);
-  overflow: hidden;
-  text-overflow: ellipsis;
+.session-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--pico-primary) 28%, transparent);
+  background: color-mix(in srgb, var(--pico-primary) 10%, transparent);
+  color: color-mix(in srgb, var(--pico-primary) 85%, var(--pico-color));
+  font-size: 0.61rem;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
   white-space: nowrap;
 }
 
-.grid-card-branch {
+.session-source-badge.codex {
+  border-color: color-mix(in srgb, #6ea8ff 34%, transparent);
+  background: color-mix(in srgb, #6ea8ff 14%, transparent);
+  color: #8fb9ff;
+}
+
+.card-resume-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.68rem;
+  font-family: var(--pico-font-family-monospace);
   color: var(--pico-muted-color);
-  opacity: 0.75;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: center;
+  justify-content: center;
+  transition: color 0.15s;
+  margin-top: auto;
+  align-self: center;
+}
+.card-resume-row:hover {
+  color: var(--pico-primary);
+}
+.card-resume-row.copied {
+  color: #6ec77a;
+}
+.card-resume-row svg {
+  flex-shrink: 0;
+  opacity: 0.7;
 }
 
 .grid-card-footer {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.35rem;
   font-size: 0.68rem;
   color: var(--pico-muted-color);
-  margin-top: auto;
   flex-wrap: wrap;
+}
+
+.computer-emoji {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  line-height: 1;
+  opacity: 0.55;
+}
+
+.grid-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 1.75rem;
+  padding: 0.2rem 0.4rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pico-muted-color);
+  cursor: pointer;
+  transition:
+    color 0.15s,
+    border-color 0.15s,
+    background-color 0.15s;
+}
+
+.grid-icon-btn:hover:not(:disabled) {
+  color: var(--pico-del-color);
+  border-color: color-mix(in srgb, var(--pico-del-color) 25%, transparent);
+  background: color-mix(in srgb, var(--pico-del-color) 10%, transparent);
+}
+
+.grid-icon-btn:disabled {
+  cursor: progress;
+  opacity: 0.8;
+}
+
+.grid-delete-btn svg {
+  flex-shrink: 0;
+}
+
+.grid-delete-label {
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .grid-card-dot::before {
@@ -130,14 +198,6 @@ body {
   opacity: 0.5;
 }
 
-.grid-card-model {
-  font-size: 0.62rem;
-  color: var(--pico-muted-color);
-  opacity: 0.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .toolbar-row .count {
   font-size: 0.78rem;
@@ -230,10 +290,6 @@ body {
   font-size: 0.78rem;
   line-height: 1.45;
   color: var(--pico-muted-color);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 /* ─── Card bottom row (resume cmd + tokens) ─── */
@@ -430,6 +486,16 @@ details.subagent-block .subagent-output {
   flex-shrink: 0;
 }
 
+.session-nav-tokens {
+  font-size: 0.68rem;
+  color: var(--pico-muted-color);
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-family: var(--pico-font-family-monospace);
+  opacity: 0.75;
+  margin-left: 0.5rem;
+}
+
 /* ─── Session meta bar ─── */
 .session-meta-bar {
   display: flex;
@@ -449,6 +515,9 @@ details.subagent-block .subagent-output {
 .resume-copy-btn {
   all: unset;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.68rem;
   font-family: var(--pico-font-family-monospace);
   padding: 0.1rem 0.35rem;
@@ -465,4 +534,87 @@ details.subagent-block .subagent-output {
 
 .resume-copy-btn.copied {
   color: #6ec77a;
+}
+
+/* ─── Tablet / mobile ─── */
+@media (max-width: 1366px) {
+  body {
+    font-size: 0.78rem;
+    padding: 0.6rem 0.75rem;
+  }
+
+  .header-home h1 {
+    font-size: 0.85rem;
+  }
+
+  .session-nav-tokens {
+    font-size: 0.52rem;
+  }
+
+  .header-home {
+    flex-wrap: wrap;
+    gap: 0.2rem;
+  }
+
+  .grid-card {
+    padding: 0.45rem 0.55rem;
+    gap: 0.15rem;
+  }
+
+  .grid-card-title {
+    font-size: 0.68rem;
+  }
+
+  .card-summary {
+    font-size: 0.62rem;
+  }
+
+  .card-resume-row {
+    font-size: 0.55rem;
+  }
+
+  .grid-card-footer {
+    font-size: 0.55rem;
+  }
+
+  .session-nav-title {
+    font-size: 0.72rem;
+  }
+
+  .session-nav-stats {
+    font-size: 0.55rem;
+  }
+
+  .turns {
+    font-size: 0.72rem;
+  }
+
+  .user-message,
+  .assistant-response {
+    font-size: 0.72rem;
+  }
+
+  .assistant-response pre {
+    font-size: 0.65rem;
+  }
+
+  .tool-chip {
+    font-size: 0.62rem;
+  }
+
+  code, kbd, samp {
+    font-size: 0.75em;
+  }
+
+  .filter-row {
+    padding: 0.3rem 0.5rem;
+  }
+
+  .filter-row input[type="search"] {
+    font-size: 0.75rem;
+  }
+
+  .filter-row select {
+    font-size: 0.65rem;
+  }
 }

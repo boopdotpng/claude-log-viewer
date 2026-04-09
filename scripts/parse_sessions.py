@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""Parse Claude Code JSONL session logs into structured JSON for the viewer."""
+"""Parse Claude and Codex JSONL session logs into structured JSON for the viewer."""
 
 import argparse
+import hashlib
 import json
 import os
+import re
+import shutil
 import sys
-from collections import defaultdict
+import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 # Message types to skip entirely
 SKIP_TYPES = {"file-history-snapshot", "queue-operation", "last-prompt", "system", "attachment", "permission-mode"}
+PARSER_CACHE_VERSION = "3"
+CODEX_BOOTSTRAP_PREFIXES = (
+    "# AGENTS.md instructions for ",
+    "<environment_context>",
+    "<user_shell_command>",
+)
 
 
 def decode_project_dir(dirname: str) -> str:
@@ -53,6 +62,152 @@ def tool_summary(tool_name: str, tool_input: dict) -> str:
         return raw[:100]
 
 
+def parse_jsonish(value):
+    """Best-effort decode for JSON tool arguments."""
+    if isinstance(value, dict):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        return {}
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def summarize_patch_text(patch_text: str) -> str:
+    """Return a compact summary for apply_patch input."""
+    matches = re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", patch_text, flags=re.MULTILINE)
+    if not matches:
+        return "apply patch"
+    if len(matches) == 1:
+        return matches[0]
+    preview = ", ".join(matches[:2])
+    if len(matches) > 2:
+        preview += f", +{len(matches) - 2} more"
+    return preview
+
+
+def codex_tool_summary(tool_name: str, raw_input) -> str:
+    """Generate a human-readable summary string for a Codex tool call."""
+    tool_input = parse_jsonish(raw_input)
+
+    if tool_name == "exec_command":
+        return tool_input.get("cmd", "")[:120] or "shell command"
+    if tool_name == "write_stdin":
+        session_id = tool_input.get("session_id")
+        chars = tool_input.get("chars")
+        if chars:
+            chars = chars.replace("\n", "\\n")
+            preview = chars[:80]
+            return f"{preview} -> {session_id}" if session_id else preview
+        return f"stdin -> {session_id}" if session_id else "write stdin"
+    if tool_name == "apply_patch":
+        if isinstance(raw_input, str):
+            return summarize_patch_text(raw_input)
+        return "apply patch"
+    if tool_name == "spawn_agent":
+        desc = tool_input.get("message", "")
+        agent_type = tool_input.get("agent_type")
+        if desc and agent_type:
+            return f"{agent_type}: {desc[:100]}"
+        if desc:
+            return desc[:100]
+        return agent_type or "spawn agent"
+    if tool_name in {"wait_agent", "close_agent"}:
+        target = tool_input.get("target") or tool_input.get("targets")
+        return str(target)[:100] if target else tool_name.replace("_", " ")
+    if tool_name == "update_plan":
+        plan = tool_input.get("plan")
+        if isinstance(plan, list) and plan:
+            return f"{len(plan)} plan steps"
+        explanation = tool_input.get("explanation", "")
+        return explanation[:100] if explanation else "update plan"
+    if tool_name == "parallel":
+        tool_uses = tool_input.get("tool_uses")
+        if isinstance(tool_uses, list) and tool_uses:
+            return f"{len(tool_uses)} parallel tool calls"
+        return "parallel tool calls"
+
+    if tool_input:
+        if "path" in tool_input:
+            return str(tool_input["path"])[:100]
+        if "query" in tool_input:
+            return str(tool_input["query"])[:100]
+        raw = json.dumps(tool_input, ensure_ascii=False)
+        return raw[:100]
+
+    if isinstance(raw_input, str) and raw_input.strip():
+        return raw_input.strip()[:100]
+
+    return tool_name.replace("_", " ")
+
+
+def extract_codex_message_text(payload: dict) -> str:
+    """Extract visible text from a Codex message payload."""
+    texts = []
+    for block in payload.get("content", []):
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") in {"output_text", "input_text"}:
+            text = block.get("text", "")
+            if text:
+                texts.append(text)
+    return "\n".join(t for t in texts if t).strip()
+
+
+def extract_codex_reasoning(payload: dict) -> str | None:
+    """Extract summarized reasoning text from a Codex reasoning payload."""
+    summaries = payload.get("summary", [])
+    texts = []
+    if isinstance(summaries, list):
+        for block in summaries:
+            if not isinstance(block, dict):
+                continue
+            text = block.get("text")
+            if text:
+                texts.append(text)
+    content = "\n".join(texts).strip()
+    return content or None
+
+
+def is_codex_bootstrap_text(text: str) -> bool:
+    """Return True for injected setup/context messages that are not user turns."""
+    stripped = text.strip()
+    if not stripped:
+        return True
+    return stripped.startswith(CODEX_BOOTSTRAP_PREFIXES)
+
+
+def peek_codex_session_header(jsonl_path: Path) -> tuple[str, str | None]:
+    """Read a Codex session id and cwd without parsing the whole file."""
+    session_id = jsonl_path.stem
+    cwd = None
+    try:
+        with open(jsonl_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                payload = obj.get("payload", {})
+                if obj.get("type") == "session_meta":
+                    session_id = payload.get("id") or session_id
+                    cwd = payload.get("cwd") or cwd
+                    if session_id and cwd:
+                        break
+                elif obj.get("type") == "turn_context":
+                    cwd = payload.get("cwd") or cwd
+                    if cwd and session_id != jsonl_path.stem:
+                        break
+    except OSError:
+        pass
+    return session_id, cwd
+
+
 def read_subagent_final_output(subagent_path: Path) -> str | None:
     """Read the last end_turn assistant message from a subagent JSONL file."""
     if not subagent_path.exists():
@@ -79,9 +234,13 @@ def read_subagent_final_output(subagent_path: Path) -> str | None:
     return None
 
 
-def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
-    """Parse a single session JSONL file and return (meta, turns) dict."""
-    session_id = jsonl_path.stem  # filename without .jsonl extension
+def parse_claude_session(
+    jsonl_path: Path,
+    session_id: str,
+    project_dir: str,
+    computer: str | None = None,
+) -> dict | None:
+    """Parse a Claude session JSONL file and return viewer data."""
 
     # Read all lines
     raw_lines = []
@@ -430,6 +589,7 @@ def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
     meta = {
         "id": session_id,
         "slug": slug,
+        "source": "claude",
         "project": project_dir,
         "cwd": cwd,
         "git_branch": git_branch,
@@ -439,9 +599,253 @@ def parse_session(jsonl_path: Path, project_dir: str) -> dict | None:
         "turn_count": len(turns),
         "resume_cmd": f"cd {cwd} && claude -r {session_id}" if cwd else f"claude -r {session_id}",
         "usage": usage_totals,
+        "computer": computer,
     }
 
     return {"meta": meta, "turns": turns}
+
+
+def parse_codex_session(
+    jsonl_path: Path,
+    session_id: str,
+    project_dir: str,
+    computer: str | None = None,
+) -> dict | None:
+    """Parse a Codex session JSONL file and return viewer data."""
+    unique_session_id = session_id
+    resume_session_id = session_id
+    raw_lines = []
+    with open(jsonl_path, encoding="utf-8") as f:
+        for lineno, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                raw_lines.append(json.loads(line))
+            except json.JSONDecodeError:
+                print(
+                    f"  WARNING: malformed JSON at {jsonl_path}:{lineno}, skipping line",
+                    file=sys.stderr,
+                )
+
+    if not raw_lines:
+        return None
+
+    start_ts = None
+    end_ts = None
+    cwd = project_dir or None
+    model = None
+    usage_totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
+
+    for obj in raw_lines:
+        ts = obj.get("timestamp")
+        if ts:
+            if start_ts is None or ts < start_ts:
+                start_ts = ts
+            if end_ts is None or ts > end_ts:
+                end_ts = ts
+
+        payload = obj.get("payload", {})
+        if obj.get("type") == "session_meta":
+            resume_session_id = payload.get("id") or resume_session_id
+            cwd = payload.get("cwd") or cwd
+        elif obj.get("type") == "turn_context":
+            cwd = payload.get("cwd") or cwd
+            model = payload.get("model") or model
+        elif obj.get("type") == "event_msg" and payload.get("type") == "token_count":
+            info = payload.get("info") or {}
+            totals = info.get("total_token_usage") or info.get("last_token_usage") or {}
+            usage_totals["input_tokens"] = totals.get("input_tokens", 0) or 0
+            usage_totals["output_tokens"] = totals.get("output_tokens", 0) or 0
+            usage_totals["cache_read_input_tokens"] = totals.get("cached_input_tokens", 0) or 0
+
+    use_event_user_messages = any(
+        obj.get("type") == "event_msg"
+        and obj.get("payload", {}).get("type") == "user_message"
+        for obj in raw_lines
+    )
+
+    turns = []
+    current_user = None
+    current_blocks = []
+
+    def flush_turn():
+        nonlocal current_user, current_blocks
+        if current_user is None:
+            current_blocks = []
+            return
+        turns.append(
+            {
+                "index": len(turns),
+                "timestamp": current_user["timestamp"],
+                "user_text": current_user["user_text"],
+                "blocks": current_blocks,
+            }
+        )
+        current_user = None
+        current_blocks = []
+
+    def begin_turn(user_text: str, timestamp: str | None):
+        nonlocal current_user, current_blocks
+        flush_turn()
+        current_user = {
+            "timestamp": timestamp,
+            "user_text": user_text,
+        }
+        current_blocks = []
+
+    for obj in raw_lines:
+        obj_type = obj.get("type")
+        payload = obj.get("payload", {})
+
+        if obj_type == "event_msg" and payload.get("type") == "user_message":
+            user_text = (payload.get("message") or "").strip()
+            if user_text:
+                begin_turn(user_text, obj.get("timestamp"))
+            continue
+
+        if obj_type != "response_item":
+            continue
+
+        item_type = payload.get("type")
+        if item_type == "message" and payload.get("role") == "user" and not use_event_user_messages:
+            user_text = extract_codex_message_text(payload)
+            if user_text and not is_codex_bootstrap_text(user_text):
+                begin_turn(user_text, obj.get("timestamp"))
+            continue
+
+        if current_user is None:
+            continue
+
+        if item_type == "reasoning":
+            reasoning = extract_codex_reasoning(payload)
+            if reasoning:
+                current_blocks.append({"type": "thinking", "content": reasoning})
+        elif item_type == "message" and payload.get("role") == "assistant":
+            text = extract_codex_message_text(payload)
+            if text:
+                current_blocks.append({"type": "text", "content": text})
+        elif item_type in {"function_call", "custom_tool_call"}:
+            raw_input = payload.get("arguments")
+            if raw_input is None:
+                raw_input = payload.get("input")
+            current_blocks.append(
+                {
+                    "type": "tool_use",
+                    "name": payload.get("name", ""),
+                    "summary": codex_tool_summary(payload.get("name", ""), raw_input),
+                }
+            )
+
+    flush_turn()
+
+    effective_project = cwd or project_dir or ""
+    meta = {
+        "id": unique_session_id,
+        "slug": None,
+        "source": "codex",
+        "project": effective_project,
+        "cwd": cwd or "",
+        "git_branch": "",
+        "model": model or "",
+        "start_ts": start_ts,
+        "end_ts": end_ts,
+        "turn_count": len(turns),
+        "resume_cmd": (
+            f"cd {cwd} && codex resume {resume_session_id}"
+            if cwd else f"codex resume {resume_session_id}"
+        ),
+        "usage": usage_totals,
+        "computer": computer,
+    }
+
+    return {"meta": meta, "turns": turns}
+
+
+def parse_session(
+    jsonl_path: Path,
+    session_id: str,
+    project_dir: str,
+    computer: str | None,
+    source_kind: str,
+) -> dict | None:
+    """Parse a session JSONL file using the correct source-specific parser."""
+    if source_kind == "codex":
+        return parse_codex_session(jsonl_path, session_id, project_dir, computer)
+    return parse_claude_session(jsonl_path, session_id, project_dir, computer)
+
+
+def collect_claude_jsonl_from_dir(
+    projects_dir: Path,
+    computer: str | None,
+) -> list[tuple[Path, str, str, str | None, str]]:
+    """Collect Claude JSONL files from a projects directory.
+
+    Returns list of (jsonl_path, session_id, project_dir_decoded, computer_name, source_kind).
+    """
+    results: list[tuple[Path, str, str, str | None, str]] = []
+    if not projects_dir.exists():
+        return results
+    for project_dir_path in sorted(projects_dir.iterdir()):
+        if not project_dir_path.is_dir():
+            continue
+        project_decoded = decode_project_dir(project_dir_path.name)
+        for jsonl_file in sorted(project_dir_path.glob("*.jsonl")):
+            # Skip macOS resource fork files (AppleDouble)
+            if jsonl_file.name.startswith("._"):
+                continue
+            results.append((jsonl_file, jsonl_file.stem, project_decoded, computer, "claude"))
+    return results
+
+
+def discover_codex_session_dirs(search_root: Path, max_depth: int) -> list[Path]:
+    """Find local `.codex/sessions` directories under a search root up to max depth."""
+    if not search_root.exists():
+        return []
+
+    results: set[Path] = set()
+
+    def walk(current_dir: Path, depth: int) -> None:
+        codex_sessions = current_dir / ".codex" / "sessions"
+        if codex_sessions.is_dir():
+            results.add(codex_sessions)
+        if depth >= max_depth:
+            return
+        try:
+            children = sorted(current_dir.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return
+        for child in children:
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            walk(child, depth + 1)
+
+    walk(search_root.resolve(), 0)
+    return sorted(results)
+
+
+def collect_codex_jsonl(
+    search_root: Path,
+    max_depth: int,
+    computer: str | None,
+) -> list[tuple[Path, str, str, str | None, str]]:
+    """Collect local Codex JSONL files from discovered `.codex/sessions` trees."""
+    results: list[tuple[Path, str, str, str | None, str]] = []
+    seen_paths: set[Path] = set()
+    for sessions_dir in discover_codex_session_dirs(search_root, max_depth):
+        for jsonl_file in sorted(sessions_dir.glob("*/*/*/*.jsonl")):
+            if jsonl_file in seen_paths:
+                continue
+            seen_paths.add(jsonl_file)
+            session_id, cwd = peek_codex_session_header(jsonl_file)
+            project_dir = cwd or str(sessions_dir.parent.parent)
+            results.append((jsonl_file, session_id, project_dir, computer, "codex"))
+    return results
 
 
 def main():
@@ -460,30 +864,103 @@ def main():
         "--session-id",
         help="Parse single session by ID (for testing)",
     )
+    parser.add_argument(
+        "--computer",
+        default=None,
+        help="Computer name tag for local sessions (e.g. 'tens', 'mac')",
+    )
+    parser.add_argument(
+        "--imports-dir",
+        default=None,
+        help="Directory containing .tar.gz archives from other computers. "
+             "Archive filename (minus .tar.gz) is used as the computer name.",
+    )
+    parser.add_argument(
+        "--codex-search-root",
+        default="~",
+        help="Root directory to scan for local `.codex/sessions` trees (default: ~).",
+    )
+    parser.add_argument(
+        "--codex-max-depth",
+        type=int,
+        default=3,
+        help="Maximum directory depth to scan below --codex-search-root (default: 3).",
+    )
     args = parser.parse_args()
 
     claude_dir = Path(os.path.expanduser(args.claude_dir))
+    codex_search_root = Path(os.path.expanduser(args.codex_search_root))
     output_dir = Path(args.output)
 
     if not claude_dir.exists():
         print(f"ERROR: Claude directory not found: {claude_dir}", file=sys.stderr)
         sys.exit(1)
 
-    # Collect all JSONL files (skip subagents dirs)
-    all_jsonl: list[tuple[Path, str]] = []  # (path, project_dir_decoded)
+    # Collect all JSONL sources: (path, session_id, project, computer_name, source_kind)
+    all_jsonl: list[tuple[Path, str, str, str | None, str]] = []
 
-    for project_dir_path in sorted(claude_dir.iterdir()):
-        if not project_dir_path.is_dir():
-            continue
-        project_decoded = decode_project_dir(project_dir_path.name)
+    # 1. Local Claude sessions
+    all_jsonl.extend(collect_claude_jsonl_from_dir(claude_dir, args.computer))
 
-        for jsonl_file in sorted(project_dir_path.glob("*.jsonl")):
-            # Skip subagent files (they're inside session dirs, not in the project dir root)
-            all_jsonl.append((jsonl_file, project_decoded))
+    # 2. Local Codex sessions
+    codex_jsonl = collect_codex_jsonl(codex_search_root, args.codex_max_depth, args.computer)
+    all_jsonl.extend(codex_jsonl)
+    if codex_jsonl:
+        print(
+            f"Found {len(codex_jsonl)} local Codex sessions under {codex_search_root} "
+            f"(depth <= {args.codex_max_depth})"
+        )
+
+    # 3. Imported Claude archives
+    if args.imports_dir:
+        imports_path = Path(args.imports_dir)
+        if imports_path.is_dir():
+            for archive in sorted(imports_path.glob("*.tar.gz")):
+                # Computer name = filename without .tar.gz
+                comp_name = archive.name.removesuffix(".tar.gz")
+
+                # Extract to a persistent cache dir next to the archive
+                extract_dir = imports_path / f".extracted-{comp_name}"
+                marker = extract_dir / ".extract_hash"
+                archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+                # Only re-extract if the archive changed
+                needs_extract = True
+                if marker.exists():
+                    try:
+                        if marker.read_text().strip() == archive_hash:
+                            needs_extract = False
+                    except OSError:
+                        pass
+
+                if needs_extract:
+                    print(f"Extracting {archive.name} -> {extract_dir}")
+                    if extract_dir.exists():
+                        shutil.rmtree(extract_dir)
+                    extract_dir.mkdir(parents=True)
+                    with tarfile.open(archive, "r:gz") as tar:
+                        tar.extractall(extract_dir)
+                    marker.write_text(archive_hash)
+
+                # The tar contains projects/ at the top level
+                projects_subdir = extract_dir / "projects"
+                if projects_subdir.is_dir():
+                    all_jsonl.extend(collect_claude_jsonl_from_dir(projects_subdir, comp_name))
+                else:
+                    # Maybe the tar was created without the projects/ wrapper
+                    all_jsonl.extend(collect_claude_jsonl_from_dir(extract_dir, comp_name))
+
+                print(f"  {comp_name}: found sessions from {archive.name}")
+        else:
+            print(f"WARNING: imports dir not found: {imports_path}", file=sys.stderr)
 
     # Filter to single session if requested
     if args.session_id:
-        all_jsonl = [(p, pd) for p, pd in all_jsonl if p.stem == args.session_id]
+        all_jsonl = [
+            (p, sid, project, computer, source_kind)
+            for p, sid, project, computer, source_kind in all_jsonl
+            if sid == args.session_id
+        ]
         if not all_jsonl:
             print(f"ERROR: Session {args.session_id} not found", file=sys.stderr)
             sys.exit(1)
@@ -500,45 +977,69 @@ def main():
     cached = 0
     skipped = 0
 
-    for i, (jsonl_path, project_decoded) in enumerate(all_jsonl, 1):
-        session_out = sessions_output_dir / f"{jsonl_path.stem}.json"
+    for i, (jsonl_path, session_id, project_decoded, computer, source_kind) in enumerate(all_jsonl, 1):
+        session_out = sessions_output_dir / f"{session_id}.json"
+        session_is_new = not session_out.exists()
 
-        # Cache: if output JSON exists and is newer than source JSONL, reuse it
-        if session_out.exists() and session_out.stat().st_mtime >= jsonl_path.stat().st_mtime:
+        # Cache: reuse output if its stored hash matches the current JSONL hash
+        # AND the computer tag matches (re-parse if computer tag changed)
+        jsonl_hash = hashlib.sha256(jsonl_path.read_bytes()).hexdigest()
+        cache_key = f"{PARSER_CACHE_VERSION}:{source_kind}:{jsonl_hash}:{computer or ''}"
+        old_title = None
+        old_summary = None
+        old_needs_title_generation = False
+        if session_out.exists():
             try:
                 with open(session_out, encoding="utf-8") as f:
                     existing = json.load(f)
                 meta = existing.get("meta")
-                if meta and meta.get("turn_count"):
+                if meta and meta.get("turn_count") and existing.get("_hash") == cache_key:
                     all_metas.append(meta)
                     cached += 1
                     continue
+                # Preserve title/summary from previous run (avoid re-generating via API)
+                if meta:
+                    old_title = meta.get("title")
+                    old_summary = meta.get("summary")
+                    old_needs_title_generation = bool(
+                        meta.get("needs_title_generation")
+                    )
             except (json.JSONDecodeError, OSError):
                 pass  # re-parse on error
 
         if total > 1:
-            print(f"Processing session {i}/{total}: {jsonl_path.stem}")
+            print(f"Processing session {i}/{total}: {session_id}")
 
         try:
-            result = parse_session(jsonl_path, project_decoded)
+            result = parse_session(jsonl_path, session_id, project_decoded, computer, source_kind)
         except Exception as e:
             print(f"  ERROR parsing {jsonl_path}: {e}", file=sys.stderr)
             skipped += 1
             continue
 
         if result is None:
-            print(f"  SKIP (empty): {jsonl_path.stem}")
+            print(f"  SKIP (empty): {session_id}")
             skipped += 1
             continue
 
         meta = result["meta"]
         if not meta.get("turn_count"):
-            # Skip sessions with no turns
-            print(f"  SKIP (no turns): {jsonl_path.stem}")
+            print(f"  SKIP (no turns): {session_id}")
             skipped += 1
             continue
 
-        # Write individual session file
+        # Carry forward previously generated title/summary
+        if old_title and not meta.get("title"):
+            meta["title"] = old_title
+        if old_summary and not meta.get("summary"):
+            meta["summary"] = old_summary
+
+        meta["needs_title_generation"] = bool(
+            old_needs_title_generation
+            or (session_is_new and (not meta.get("title") or not meta.get("summary")))
+        )
+
+        result["_hash"] = cache_key
         with open(session_out, "w", encoding="utf-8") as f:
             json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
 

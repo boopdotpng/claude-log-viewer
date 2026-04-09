@@ -6,10 +6,11 @@
     semanticSearch,
     isSemanticReady,
     isEmbedderLoading,
+    getEmbedderError,
   } from "../lib/search";
   import type { SearchChunk } from "../lib/types";
 
-  let { query = "" }: { query?: string } = $props();
+  let { query = "", matchedSessionIds = $bindable<Set<string> | null>(null), searching: searchingOut = $bindable(false) }: { query?: string; matchedSessionIds?: Set<string> | null; searching?: boolean } = $props();
 
   type Mode = "text" | "semantic";
 
@@ -38,9 +39,12 @@
   async function runSearch(q: string) {
     if (!q.trim()) {
       results = [];
+      matchedSessionIds = null;
+      searchingOut = false;
       return;
     }
     searching = true;
+    searchingOut = true;
     try {
       if (mode === "semantic") {
         if (!isSemanticReady()) {
@@ -51,11 +55,14 @@
       } else {
         results = await fullTextSearch(q);
       }
+      matchedSessionIds = new Set(results.map(r => r.session_id));
     } catch (e) {
       console.error("[SearchBar] search error:", e);
       results = [];
+      matchedSessionIds = null;
     } finally {
       searching = false;
+      searchingOut = false;
       modelLoading = isEmbedderLoading();
     }
   }
@@ -67,18 +74,6 @@
       runSearch(inputValue);
     }
   }
-
-  function navigateToResult(chunk: SearchChunk) {
-    window.location.hash = `/session/${chunk.session_id}?highlight=${chunk.turn_index}`;
-  }
-
-  function displayLabel(chunk: SearchChunk): string {
-    if (chunk.session_title) return chunk.session_title;
-    if (chunk.session_slug) return chunk.session_slug;
-    return chunk.session_id.slice(0, 8) + "…";
-  }
-
-  let showResults = $derived(inputValue.trim().length > 0);
 </script>
 
 <div class="search-box">
@@ -111,38 +106,16 @@
   </div>
 </div>
 
-{#if showResults}
-  <div class="search-results" aria-live="polite">
-    {#if searching}
-      <p class="search-status" aria-busy="true">
-        {#if modelLoading}
-          Loading embedding model...
-        {:else}
-          Searching...
-        {/if}
-      </p>
-    {:else if results.length === 0}
-      <p class="search-status">No results for "{inputValue}"</p>
+{#if searching}
+  <p class="search-status" aria-busy="true" aria-live="polite">
+    {#if modelLoading}
+      Loading embedding model (first load may take a moment)...
     {:else}
-      <p class="search-status">
-        {results.length} result{results.length === 1 ? "" : "s"}
-        &middot; {mode === "semantic" ? "semantic" : "full-text"}
-      </p>
-      {#each results as chunk (chunk.id)}
-        <div
-          class="search-result"
-          role="button"
-          tabindex="0"
-          onclick={() => navigateToResult(chunk)}
-          onkeydown={(e) => e.key === "Enter" && navigateToResult(chunk)}
-        >
-          <strong>{displayLabel(chunk)}</strong>
-          <span class="result-turn">turn {chunk.turn_index}</span>
-          <p class="result-preview">{chunk.preview}</p>
-        </div>
-      {/each}
+      Searching...
     {/if}
-  </div>
+  </p>
+{:else if getEmbedderError() && mode === "semantic"}
+  <p class="search-status error">Failed to load embedding model: {getEmbedderError()}</p>
 {/if}
 
 <style>
@@ -223,32 +196,7 @@
     margin: 0.5rem 0;
   }
 
-  .search-result {
-    padding: 0.5rem 0.6rem;
-    border-bottom: 1px solid var(--pico-muted-border-color);
-    cursor: pointer;
-    border-radius: var(--pico-border-radius);
-    transition: background 0.15s;
-  }
-
-  .search-result:hover {
-    background: var(--pico-card-background-color);
-  }
-
-  .search-result strong {
-    font-size: 0.82rem;
-  }
-
-  .result-turn {
-    font-size: 0.7rem;
-    color: var(--pico-muted-color);
-    margin-left: 0.4rem;
-  }
-
-  .result-preview {
-    margin: 0.2rem 0 0;
-    font-size: 0.78rem;
-    color: var(--pico-muted-color);
-    line-height: 1.4;
+  .search-status.error {
+    color: var(--pico-del-color);
   }
 </style>

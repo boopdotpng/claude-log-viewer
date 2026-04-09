@@ -9,9 +9,10 @@ export function formatDate(iso: string): string {
   });
 }
 
-export function formatDuration(startIso: string, endIso: string): string {
+export function formatDuration(startIso: string, endIso: string): string | null {
   const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
   const mins = Math.floor(ms / 60000);
+  if (mins === 0) return null;
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;

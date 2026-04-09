@@ -14,6 +14,7 @@ let dims = 0;
 let embedder: ((text: string, opts: object) => Promise<any>) | null = null;
 let embedderLoading = false;
 let semanticReady = false;
+let embedderLoadError: string | null = null;
 
 // --- Public API ---
 
@@ -116,6 +117,19 @@ export function isEmbedderLoading(): boolean {
   return embedderLoading;
 }
 
+export function getEmbedderError(): string | null {
+  return embedderLoadError;
+}
+
+export function resetSearch(): void {
+  indexBuilt = false;
+  flexIndex.clear();
+  chunkMap.clear();
+  embeddingsMatrix = null;
+  embeddingChunkIds = [];
+  dims = 0;
+}
+
 // --- Internal helpers ---
 
 async function loadEmbeddings(): Promise<void> {
@@ -141,7 +155,12 @@ async function loadEmbedder(): Promise<void> {
   if (embedder || embedderLoading) return;
   embedderLoading = true;
   try {
-    const { pipeline } = await import("@xenova/transformers");
+    const { pipeline, env } = await import("@xenova/transformers");
+    // Force fetching from HF CDN, not local server
+    env.allowLocalModels = false;
+    env.allowRemoteModels = true;
+    // Use single-threaded WASM to avoid SharedArrayBuffer/COOP/COEP issues
+    env.backends.onnx.wasm.numThreads = 1;
     const pipe = await pipeline(
       "feature-extraction",
       "Xenova/all-MiniLM-L6-v2"
@@ -149,7 +168,8 @@ async function loadEmbedder(): Promise<void> {
     embedder = pipe as any;
     semanticReady = true;
   } catch (e) {
-    console.warn("[search] Could not load embedding model:", e);
+    console.error("[search] Could not load embedding model:", e);
+    embedderLoadError = String(e instanceof Error ? e.message : e);
   } finally {
     embedderLoading = false;
   }

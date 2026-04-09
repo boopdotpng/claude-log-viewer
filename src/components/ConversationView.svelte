@@ -4,6 +4,7 @@
   import { formatDate } from "../lib/format";
   import { currentSession } from "../lib/sessionStore";
   import MessageTurn from "./MessageTurn.svelte";
+  import { copyToClipboard, showToast } from "../lib/toast";
 
   let { sessionId }: { sessionId: string } = $props();
 
@@ -64,12 +65,16 @@
     currentSession.set(null);
   });
 
-  function copyResume() {
+  async function copyResume() {
     if (!session) return;
-    navigator.clipboard.writeText(session.meta.resume_cmd).then(() => {
+    const ok = await copyToClipboard(session.meta.resume_cmd);
+    if (ok) {
       copied = true;
       setTimeout(() => (copied = false), 1500);
-    });
+      showToast("Copied to clipboard!");
+    } else {
+      showToast("Failed to copy");
+    }
   }
 </script>
 
@@ -79,24 +84,22 @@
   <p class="error">Failed to load session: {error}</p>
 {:else if session}
   <div class="session-meta-bar">
-    <span title="Working directory">{session.meta.cwd}</span>
-    <span class="meta-sep">&middot;</span>
     <span title="Start time">{formatDate(session.meta.start_ts)}</span>
-    <span class="meta-sep">&middot;</span>
-    <span title="Model">{session.meta.model}</span>
-    {#if session.meta.git_branch}
-      <span class="meta-sep">&middot;</span>
-      <span title="Branch">{session.meta.git_branch}</span>
-    {/if}
     <span class="meta-sep">&middot;</span>
     <button
       type="button"
       class="resume-copy-btn"
       class:copied
       onclick={copyResume}
-      title="Copy resume command"
+      title={session.meta.resume_cmd}
     >
-      {#if copied}copied!{:else}resume cmd{/if}
+      {#if copied}
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+        copied!
+      {:else}
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        resume cmd
+      {/if}
     </button>
   </div>
 

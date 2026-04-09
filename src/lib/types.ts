@@ -13,6 +13,7 @@ export interface Usage {
 export interface SessionMeta {
   id: string;
   slug: string | null;
+  source?: "claude" | "codex";
   title: string | null;
   project: string;
   cwd: string;
@@ -23,6 +24,7 @@ export interface SessionMeta {
   turn_count: number;
   resume_cmd: string;
   summary: string | null;
+  computer: string | null;
   usage?: Usage;
 }
 
@@ -74,6 +76,19 @@ export interface SearchChunk {
   preview: string;
   session_slug: string | null;
   session_title: string | null;
+}
+
+export interface DeleteSessionResult {
+  session_id: string;
+  source: "claude" | "codex";
+  computer: string | null;
+  source_kind: "local" | "import";
+  source_location: string;
+  removed_source_paths: string[];
+  removed_session_json: boolean;
+  removed_index_entry: boolean;
+  removed_search_chunks: number;
+  embeddings_reset: boolean;
 }
 
 export type Route =
