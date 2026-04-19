@@ -8,7 +8,7 @@ Type=simple
 WorkingDirectory=@REPO_DIR@
 EnvironmentFile=@ENV_FILE@
 Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=@REPO_DIR@/scripts/serve_dist.sh
+ExecStart=@REPO_DIR@/bin/serve-runtime.sh
 Restart=on-failure
 RestartSec=2
 

@@ -17,10 +17,10 @@ type FollowupPayload = {
   prompt?: string;
 };
 
-async function runCommand(command: string, args: string[], cwd: string) {
+async function runCommand(command: string, args: string[], cwd: string, extraEnv?: NodeJS.ProcessEnv) {
   return execFileAsync(command, args, {
     cwd,
-    env: process.env,
+    env: { ...process.env, ...extraEnv },
     maxBuffer: 10 * 1024 * 1024,
   });
 }
@@ -81,7 +81,8 @@ export const POST: APIRoute = async ({ request }) => {
     const parseArgs = [
       "run",
       "python",
-      "scripts/parse_sessions.py",
+      "-m",
+      "claude_log_viewer.parse_sessions",
       "--claude-dir",
       runtime.claudeDir,
       "--output",
@@ -100,7 +101,9 @@ export const POST: APIRoute = async ({ request }) => {
       runtime.opencodeDb,
     ];
 
-    await runCommand("uv", parseArgs, runtime.repoRoot);
+    await runCommand("uv", parseArgs, runtime.repoRoot, {
+      PYTHONPATH: `${runtime.repoRoot}/python${process.env.PYTHONPATH ? `:${process.env.PYTHONPATH}` : ""}`,
+    });
   } catch (error) {
     const details = error instanceof Error && "stderr" in error ? String((error as { stderr?: string }).stderr ?? "").trim() : "";
     return new Response(

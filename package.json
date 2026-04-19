@@ -3,19 +3,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
+    "dev": "./dev.sh",
     "build": "bun run build-ui",
     "build-ui": "astro build",
-    "start": "./scripts/serve_dist.sh",
-    "prod": "bun run build && bun run start",
+    "start": "./bin/serve-runtime.sh",
     "preview": "astro preview",
     "astro": "astro",
-    "refresh-parsed": "./scripts/refresh_parsed.sh",
-    "watch-live": "./scripts/watch_live.sh",
-    "serve-runtime": "./scripts/serve_dist.sh",
-    "install-systemd": "./scripts/install_user_systemd.sh",
-    "deploy-systemd": "./scripts/deploy_user_systemd.sh",
-    "uninstall-systemd": "./scripts/uninstall_user_systemd.sh"
+    "uninstall-systemd": "./uninstall.sh"
   },
   "dependencies": {
     "@astrojs/node": "^10.0.4",

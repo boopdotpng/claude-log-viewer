@@ -8,26 +8,33 @@ imports_dir="${CLAUDE_LOG_VIEWER_IMPORTS_DIR:-$repo_dir/imports}"
 opencode_db="${CLAUDE_LOG_VIEWER_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"
 codex_search_root="${CLAUDE_LOG_VIEWER_CODEX_SEARCH_ROOT:-$HOME}"
 codex_max_depth="${CLAUDE_LOG_VIEWER_CODEX_MAX_DEPTH:-3}"
+enable_claude="${CLAUDE_LOG_VIEWER_ENABLE_CLAUDE:-1}"
+enable_codex="${CLAUDE_LOG_VIEWER_ENABLE_CODEX:-1}"
+enable_opencode="${CLAUDE_LOG_VIEWER_ENABLE_OPENCODE:-1}"
 watch_timeout="${CLAUDE_LOG_VIEWER_WATCH_TIMEOUT:-30}"
 debounce_seconds="${CLAUDE_LOG_VIEWER_WATCH_DEBOUNCE:-2}"
 
 collect_watch_paths() {
   local path
-  if [[ -d "$claude_dir" ]]; then
+  printf '%s\n' "$repo_dir/python"
+
+  if [[ "$enable_claude" == "1" && -d "$claude_dir" ]]; then
     printf '%s\n' "$claude_dir"
   fi
 
-  if [[ -d "$imports_dir" ]]; then
+  if [[ "$enable_claude" == "1" && -d "$imports_dir" ]]; then
     printf '%s\n' "$imports_dir"
   fi
 
-  if [[ -d "$(dirname "$opencode_db")" ]]; then
+  if [[ "$enable_opencode" == "1" && -d "$(dirname "$opencode_db")" ]]; then
     printf '%s\n' "$(dirname "$opencode_db")"
   fi
 
-  while IFS= read -r path; do
-    [[ -n "$path" ]] && printf '%s\n' "$path"
-  done < <(find "$codex_search_root" -maxdepth "$codex_max_depth" -type d -path '*/.codex/sessions' 2>/dev/null | sort -u)
+  if [[ "$enable_codex" == "1" ]]; then
+    while IFS= read -r path; do
+      [[ -n "$path" ]] && printf '%s\n' "$path"
+    done < <(find "$codex_search_root" -maxdepth "$codex_max_depth" -type d -path '*/.codex/sessions' 2>/dev/null | sort -u)
+  fi
 }
 
 wait_for_quiet() {
@@ -45,7 +52,7 @@ wait_for_quiet() {
 refresh_now() {
   local session_id="${1:-}"
   echo "[$(date --iso-8601=seconds)] Refreshing parsed sessions"
-  "$repo_dir/scripts/refresh_parsed.sh" "$session_id"
+  "$repo_dir/bin/refresh-runtime.sh" "$session_id"
 }
 
 extract_session_id() {

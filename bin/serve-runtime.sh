@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
-bind_addr="${CLAUDE_LOG_VIEWER_BIND:-127.0.0.1}"
+bind_addr="${CLAUDE_LOG_VIEWER_BIND:-0.0.0.0}"
 port="${CLAUDE_LOG_VIEWER_PORT:-4311}"
 server_entry="$repo_dir/dist/server/entry.mjs"
 

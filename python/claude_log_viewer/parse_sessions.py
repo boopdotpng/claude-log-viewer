@@ -14,7 +14,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-from session_database import (
+from claude_log_viewer.session_database import (
     connect_database,
     initialize_schema,
     load_session_cache_keys,
@@ -1279,6 +1279,21 @@ def main():
         default="~/.local/share/opencode/opencode.db",
         help="OpenCode SQLite session database (default: ~/.local/share/opencode/opencode.db).",
     )
+    parser.add_argument(
+        "--no-claude",
+        action="store_true",
+        help="Disable Claude Code session ingestion.",
+    )
+    parser.add_argument(
+        "--no-codex",
+        action="store_true",
+        help="Disable Codex session ingestion.",
+    )
+    parser.add_argument(
+        "--no-opencode",
+        action="store_true",
+        help="Disable OpenCode session ingestion.",
+    )
     args = parser.parse_args()
 
     claude_dir = Path(os.path.expanduser(args.claude_dir))
@@ -1308,7 +1323,7 @@ def main():
             shutil.copy2(opencode_db, copied_opencode_db)
             opencode_db = copied_opencode_db
 
-    if not claude_dir.exists():
+    if not args.no_claude and not claude_dir.exists():
         print(f"WARNING: Claude directory not found: {claude_dir}", file=sys.stderr)
 
     if legacy_output_root is not None:
@@ -1323,33 +1338,37 @@ def main():
     all_jsonl: list[tuple[Path, str, str, str | None, str, str | None]] = []
 
     # 1. Local Claude sessions
-    all_jsonl.extend(
-        (path, session_id, project, computer, source_kind, None)
-        for path, session_id, project, computer, source_kind in collect_claude_jsonl_from_dir(
-            claude_dir, args.computer
+    if not args.no_claude:
+        all_jsonl.extend(
+            (path, session_id, project, computer, source_kind, None)
+            for path, session_id, project, computer, source_kind in collect_claude_jsonl_from_dir(
+                claude_dir, args.computer
+            )
         )
-    )
+    
 
     # 2. Local Codex sessions
-    codex_jsonl = collect_codex_jsonl(codex_search_root, args.codex_max_depth, args.computer)
-    all_jsonl.extend(
-        (path, session_id, project, computer, source_kind, None)
-        for path, session_id, project, computer, source_kind in codex_jsonl
-    )
-    if codex_jsonl:
-        print(
-            f"Found {len(codex_jsonl)} local Codex sessions under {codex_search_root} "
-            f"(depth <= {args.codex_max_depth})"
+    if not args.no_codex:
+        codex_jsonl = collect_codex_jsonl(codex_search_root, args.codex_max_depth, args.computer)
+        all_jsonl.extend(
+            (path, session_id, project, computer, source_kind, None)
+            for path, session_id, project, computer, source_kind in codex_jsonl
         )
+        if codex_jsonl:
+            print(
+                f"Found {len(codex_jsonl)} local Codex sessions under {codex_search_root} "
+                f"(depth <= {args.codex_max_depth})"
+            )
 
     # 3. Local OpenCode sessions
-    opencode_sessions = collect_opencode_sessions(opencode_db, args.computer)
-    all_jsonl.extend(opencode_sessions)
-    if opencode_sessions:
-        print(f"Found {len(opencode_sessions)} local OpenCode sessions in {opencode_db}")
+    if not args.no_opencode:
+        opencode_sessions = collect_opencode_sessions(opencode_db, args.computer)
+        all_jsonl.extend(opencode_sessions)
+        if opencode_sessions:
+            print(f"Found {len(opencode_sessions)} local OpenCode sessions in {opencode_db}")
 
     # 4. Imported Claude archives
-    if args.imports_dir:
+    if not args.no_claude and args.imports_dir:
         imports_path = Path(args.imports_dir)
         if imports_path.is_dir():
             for archive in sorted(imports_path.glob("*.tar.gz")):

@@ -7,7 +7,7 @@ unit_dst_dir="$HOME/.config/systemd/user"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 app_config_dir="$config_home/claude-log-viewer"
 env_file="${CLAUDE_LOG_VIEWER_ENV_FILE:-$app_config_dir/claude-log-viewer.env}"
-bind_addr="${CLAUDE_LOG_VIEWER_BIND:-127.0.0.1}"
+bind_addr="${CLAUDE_LOG_VIEWER_BIND:-0.0.0.0}"
 port="${CLAUDE_LOG_VIEWER_PORT:-4311}"
 
 mkdir -p "$unit_dst_dir" "$app_config_dir"
@@ -47,6 +47,9 @@ CLAUDE_LOG_VIEWER_PORT=$port
 # CLAUDE_LOG_VIEWER_OPENCODE_DB=$HOME/.local/share/opencode/opencode.db
 # CLAUDE_LOG_VIEWER_IMPORTS_DIR=$repo_dir/imports
 # CLAUDE_LOG_VIEWER_COMPUTER=my-machine
+# CLAUDE_LOG_VIEWER_ENABLE_CLAUDE=1
+# CLAUDE_LOG_VIEWER_ENABLE_CODEX=1
+# CLAUDE_LOG_VIEWER_ENABLE_OPENCODE=1
 # CLAUDE_LOG_VIEWER_ENABLE_FOLLOWUP=0
 # CLAUDE_LOG_VIEWER_WATCH_TIMEOUT=30
 # CLAUDE_LOG_VIEWER_WATCH_DEBOUNCE=2
@@ -64,8 +67,10 @@ rm -f "$unit_dst_dir/claude-log-viewer-refresh.service" "$unit_dst_dir/claude-lo
 systemctl --user daemon-reload
 systemctl --user disable --now claude-log-viewer-refresh.timer || true
 systemctl --user stop claude-log-viewer-refresh.service || true
-systemctl --user enable --now claude-log-viewer-web.service
-systemctl --user enable --now claude-log-viewer-watch.service
+systemctl --user enable claude-log-viewer-web.service
+systemctl --user enable claude-log-viewer-watch.service
+systemctl --user restart claude-log-viewer-watch.service || systemctl --user start claude-log-viewer-watch.service
+systemctl --user restart claude-log-viewer-web.service || systemctl --user start claude-log-viewer-web.service
 
 if [[ ! -f "$repo_dir/dist/server/entry.mjs" ]]; then
   echo "warning: dist/server/entry.mjs is missing; run 'bun run build-ui' if the web service fails to start." >&2
