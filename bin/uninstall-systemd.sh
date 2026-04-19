@@ -8,8 +8,8 @@ app_config_dir="$config_home/claude-log-viewer"
 env_file="${CLAUDE_LOG_VIEWER_ENV_FILE:-$app_config_dir/claude-log-viewer.env}"
 
 systemctl --user disable --now claude-log-viewer-web.service claude-log-viewer-watch.service || true
-systemctl --user disable --now claude-log-viewer-refresh.timer || true
-systemctl --user stop claude-log-viewer-refresh.service || true
+systemctl --user disable --now claude-log-viewer-refresh.timer >/dev/null 2>&1 || true
+systemctl --user stop claude-log-viewer-refresh.service >/dev/null 2>&1 || true
 
 rm -f \
   "$unit_dst_dir/claude-log-viewer-web.service" \

@@ -65,8 +65,8 @@ render_unit \
 rm -f "$unit_dst_dir/claude-log-viewer-refresh.service" "$unit_dst_dir/claude-log-viewer-refresh.timer"
 
 systemctl --user daemon-reload
-systemctl --user disable --now claude-log-viewer-refresh.timer || true
-systemctl --user stop claude-log-viewer-refresh.service || true
+systemctl --user disable --now claude-log-viewer-refresh.timer >/dev/null 2>&1 || true
+systemctl --user stop claude-log-viewer-refresh.service >/dev/null 2>&1 || true
 systemctl --user enable claude-log-viewer-web.service
 systemctl --user enable claude-log-viewer-watch.service
 systemctl --user restart claude-log-viewer-watch.service || systemctl --user start claude-log-viewer-watch.service

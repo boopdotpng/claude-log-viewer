@@ -62,7 +62,7 @@ claude-log-viewer installer
 ===========================
 This will:
   1. write your local runtime config
-  2. install JS dependencies with bun
+  2. install JS dependencies with bun or npm
   3. parse your selected providers into SQLite
   4. build the Astro app
   5. optionally install or update the user systemd services
@@ -78,6 +78,26 @@ require_command() {
     echo "$help_text" >&2
     exit 1
   fi
+}
+
+detect_js_runner() {
+  if command -v bun >/dev/null 2>&1; then
+    js_runner="bun"
+    js_install_cmd=(bun install)
+    js_build_cmd=(bun run build)
+    return
+  fi
+
+  if command -v npm >/dev/null 2>&1; then
+    js_runner="npm"
+    js_install_cmd=(npm install)
+    js_build_cmd=(npm run build)
+    return
+  fi
+
+  echo "Missing required JavaScript package manager: bun or npm" >&2
+  echo "Install Bun first: https://bun.sh/ or use a Node.js install that includes npm." >&2
+  exit 1
 }
 
 write_env_file() {
@@ -171,9 +191,9 @@ if [[ "$confirm" != "1" ]]; then
   exit 0
 fi
 
-require_command bun "Install Bun first: https://bun.sh/"
 require_command node "Install Node.js first. The production server runs the Astro node bundle with 'node'."
 require_command uv "Install uv first: https://docs.astral.sh/uv/"
+detect_js_runner
 
 if [[ "$install_systemd" == "1" ]]; then
   require_command systemctl "systemctl is required for the user service install path."
@@ -183,14 +203,14 @@ fi
 write_env_file
 warn_for_missing_selected_sources
 
-echo "Installing JavaScript dependencies..."
-(cd "$repo_dir" && bun install)
+echo "Installing JavaScript dependencies with $js_runner..."
+(cd "$repo_dir" && "${js_install_cmd[@]}")
 
 echo "Refreshing the SQLite runtime database..."
-  (cd "$repo_dir" && ./bin/refresh-runtime.sh)
+(cd "$repo_dir" && ./bin/refresh-runtime.sh)
 
 echo "Building the Astro app..."
-(cd "$repo_dir" && bun run build)
+(cd "$repo_dir" && "${js_build_cmd[@]}")
 
 if [[ "$install_systemd" == "1" ]]; then
   echo "Installing or updating user systemd services..."
