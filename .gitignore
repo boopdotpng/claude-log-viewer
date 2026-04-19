@@ -1,5 +1,8 @@
 node_modules/
 dist/
-public/data/
-.vite/
-*.local
+.astro/
+__pycache__/
+generated/
+imports/
+.codex
+.codex/

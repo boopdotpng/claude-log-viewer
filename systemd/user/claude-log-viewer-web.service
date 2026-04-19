@@ -1,0 +1,16 @@
+[Unit]
+Description=Serve claude-log-viewer Astro runtime
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@REPO_DIR@/scripts/serve_dist.sh
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

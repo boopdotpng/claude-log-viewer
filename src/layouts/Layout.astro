@@ -1,0 +1,143 @@
+---
+const {
+  title = "sessions",
+  description = "Agent session archive.",
+} = Astro.props;
+
+const fullTitle = title === "sessions" ? title : `${title} — sessions`;
+---
+
+<!DOCTYPE html>
+<html lang="en-US">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light dark" />
+    <title>{fullTitle}</title>
+    <link rel="icon" href="/favicon.ico" type="image/x-icon" />
+    <link
+      rel="preload"
+      href="/fonts/GoogleSansCode-Variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/GoogleSansCode-VariableItalic.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/markdown.css" />
+    <style is:global>
+      @font-face {
+        font-family: "Google Sans Code";
+        font-style: normal;
+        font-weight: 300 800;
+        font-display: swap;
+        src: url("/fonts/GoogleSansCode-Variable.woff2") format("woff2"),
+          url("/fonts/GoogleSansCode-Variable.ttf") format("truetype");
+      }
+
+      @font-face {
+        font-family: "Google Sans Code";
+        font-style: italic;
+        font-weight: 300 800;
+        font-display: swap;
+        src: url("/fonts/GoogleSansCode-VariableItalic.woff2") format("woff2"),
+          url("/fonts/GoogleSansCode-VariableItalic.ttf") format("truetype");
+      }
+
+      :root {
+        --bg: #fafaf8;
+        --fg: #1a1a1a;
+        --fg-2: #555;
+        --fg-3: #888;
+        --accent: #b3472f;
+        --border: #e0e0dc;
+        --hover: #f4f4f0;
+        --font-mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141414;
+          --fg: #e0e0e0;
+          --fg-2: #999;
+          --fg-3: #666;
+          --accent: #ef7d54;
+          --border: #2a2a2a;
+          --hover: #1e1e1e;
+        }
+      }
+
+      *, *::before, *::after {
+        box-sizing: border-box;
+      }
+
+      html, body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        color: var(--fg);
+        font-family: var(--font-mono);
+        font-size: 0.875rem;
+        background: var(--bg);
+        line-height: 1.5;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      a:hover {
+        color: var(--accent);
+      }
+
+      .shell {
+        max-width: 1280px;
+        margin: 0 auto;
+        padding: 0 1rem;
+      }
+
+      .site-header {
+        border-bottom: 1px solid var(--border);
+        padding: 0.75rem 0;
+      }
+
+      .site-header a {
+        font-weight: 600;
+        font-size: 0.8rem;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--fg-2);
+      }
+
+      .site-header a:hover {
+        color: var(--fg);
+      }
+
+      .site-main {
+        padding: 1.5rem 0 4rem;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="shell">
+        <a href="/">← sessions</a>
+      </div>
+    </header>
+    <main class="site-main">
+      <div class="shell">
+        <slot />
+      </div>
+    </main>
+  </body>
+</html>

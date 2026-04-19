@@ -1,0 +1,16 @@
+[Unit]
+Description=Watch Claude, Codex, and OpenCode sessions for parsed-session refreshes
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@REPO_DIR@/scripts/watch_live.sh
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

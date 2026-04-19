@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Parse Claude and Codex JSONL session logs into structured JSON for the viewer."""
+"""Parse local Claude, Codex, and OpenCode sessions into the viewer SQLite database."""
 
 import argparse
 import hashlib
@@ -7,19 +7,33 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import sys
 import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from session_database import (
+    connect_database,
+    initialize_schema,
+    load_session_cache_keys,
+    prune_missing_sessions,
+    replace_session,
+    resolve_database_path,
+    set_app_meta,
+    touch_cached_session,
+)
+
 # Message types to skip entirely
 SKIP_TYPES = {"file-history-snapshot", "queue-operation", "last-prompt", "system", "attachment", "permission-mode"}
-PARSER_CACHE_VERSION = "3"
+PARSER_CACHE_VERSION = "5"
 CODEX_BOOTSTRAP_PREFIXES = (
     "# AGENTS.md instructions for ",
     "<environment_context>",
     "<user_shell_command>",
 )
+FILLER_RE = re.compile(r"^(let me |i'll |i will |now let me |looking at |checking |reading |searching )", re.IGNORECASE)
 
 
 def decode_project_dir(dirname: str) -> str:
@@ -73,6 +87,15 @@ def parse_jsonish(value):
     except json.JSONDecodeError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def isoformat_millis(value: int | float | str | None) -> str | None:
+    """Convert an epoch-millis timestamp to an ISO-8601 string."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str):
+        return value
+    return datetime.fromtimestamp(value / 1000, tz=timezone.utc).isoformat()
 
 
 def summarize_patch_text(patch_text: str) -> str:
@@ -143,6 +166,30 @@ def codex_tool_summary(tool_name: str, raw_input) -> str:
     return tool_name.replace("_", " ")
 
 
+def opencode_tool_summary(part_payload: dict) -> str:
+    """Generate a compact summary string for an OpenCode tool part."""
+    tool_name = str(part_payload.get("tool", "") or "")
+    state = part_payload.get("state") or {}
+    tool_input = state.get("input")
+
+    normalized = {
+        "bash": "Bash",
+        "read": "Read",
+        "write": "Write",
+        "edit": "Edit",
+        "glob": "Glob",
+        "grep": "Grep",
+        "agent": "Agent",
+    }.get(tool_name.lower())
+    if normalized and isinstance(tool_input, dict):
+        return tool_summary(normalized, tool_input)
+    if isinstance(tool_input, dict):
+        return codex_tool_summary(tool_name, tool_input)
+    if isinstance(tool_input, str) and tool_input.strip():
+        return codex_tool_summary(tool_name, tool_input)
+    return tool_name or "tool"
+
+
 def extract_codex_message_text(payload: dict) -> str:
     """Extract visible text from a Codex message payload."""
     texts = []
@@ -177,6 +224,92 @@ def is_codex_bootstrap_text(text: str) -> bool:
     if not stripped:
         return True
     return stripped.startswith(CODEX_BOOTSTRAP_PREFIXES)
+
+
+def strip_command_markup(text: str) -> str:
+    """Remove XML-ish command wrappers that should not appear in list previews."""
+    return (
+        re.sub(r"<command-name>.*?</command-name>\s*", "", text, flags=re.DOTALL)
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+    )
+
+
+def sanitize_user_preview_text(text: str) -> str:
+    """Return user-authored text suitable for lightweight list metadata."""
+    text = strip_command_markup(text)
+    text = re.sub(r"<command-message>.*?</command-message>\s*", "", text, flags=re.DOTALL)
+    text = re.sub(r"<command-args>.*?</command-args>\s*", "", text, flags=re.DOTALL)
+    text = re.sub(
+        r"<(?:local-command-stdout|local-command-stderr)>.*?</(?:local-command-stdout|local-command-stderr)>\s*",
+        "",
+        text,
+        flags=re.DOTALL,
+    )
+    return text.strip()
+
+
+def first_nonempty_line(text: str) -> str | None:
+    """Return the first non-empty line from a block of text."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped:
+            return stripped
+    return None
+
+
+def is_filler_text(text: str) -> bool:
+    """Return True for short assistant filler lines that are poor summaries."""
+    stripped = text.strip()
+    if not stripped or "\n" in stripped or len(stripped) > 150:
+        return False
+    return bool(FILLER_RE.match(stripped))
+
+
+def collect_assistant_summary_text(turn: dict) -> str:
+    """Collect assistant prose blocks from a turn for deterministic summaries."""
+    chunks = []
+    for block in turn.get("blocks") or []:
+        if block.get("type") != "text":
+            continue
+        content = (block.get("content") or "").strip()
+        if not content or is_filler_text(content):
+            continue
+        chunks.append(content)
+    return "\n\n".join(chunks).strip()
+
+
+def derive_session_title_and_summary(session_data: dict) -> tuple[str, str, str, str]:
+    """Infer stable list metadata directly from the parsed transcript."""
+    meta = session_data.get("meta") or {}
+
+    source_title = (meta.get("title") or "").strip()
+    if source_title:
+        title = source_title[:120]
+        title_kind = "source"
+    else:
+        title = ""
+        title_kind = ""
+        for turn in session_data.get("turns") or []:
+            line = first_nonempty_line(sanitize_user_preview_text(turn.get("user_text") or ""))
+            if line and line != "[Request interrupted by user]":
+                title = line[:120]
+                title_kind = "derived_user_text"
+                break
+        if not title:
+            title = str(meta.get("id") or "")[:8]
+            title_kind = "fallback_session_id"
+
+    summary = ""
+    summary_kind = "empty"
+    for turn in session_data.get("turns") or []:
+        line = first_nonempty_line(collect_assistant_summary_text(turn))
+        if line:
+            summary = line[:220]
+            summary_kind = "derived_assistant_text"
+            break
+
+    return title, title_kind, summary, summary_kind
 
 
 def peek_codex_session_header(jsonl_path: Path) -> tuple[str, str | None]:
@@ -660,9 +793,13 @@ def parse_codex_session(
         elif obj.get("type") == "event_msg" and payload.get("type") == "token_count":
             info = payload.get("info") or {}
             totals = info.get("total_token_usage") or info.get("last_token_usage") or {}
-            usage_totals["input_tokens"] = totals.get("input_tokens", 0) or 0
+            # Codex reports cached_input_tokens as a subset of input_tokens; split
+            # them out so cache_read is disjoint (matches Anthropic semantics).
+            raw_input = totals.get("input_tokens", 0) or 0
+            cached = totals.get("cached_input_tokens", 0) or 0
+            usage_totals["input_tokens"] = max(raw_input - cached, 0)
             usage_totals["output_tokens"] = totals.get("output_tokens", 0) or 0
-            usage_totals["cache_read_input_tokens"] = totals.get("cached_input_tokens", 0) or 0
+            usage_totals["cache_read_input_tokens"] = cached
 
     use_event_user_messages = any(
         obj.get("type") == "event_msg"
@@ -767,8 +904,190 @@ def parse_codex_session(
     return {"meta": meta, "turns": turns}
 
 
+def parse_opencode_session(
+    db_path: Path,
+    session_id: str,
+    project_dir: str,
+    computer: str | None = None,
+) -> dict | None:
+    """Parse an OpenCode SQLite session and return viewer data."""
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only = ON")
+        meta_row = conn.execute(
+            """
+            SELECT
+                s.id,
+                s.directory,
+                s.title,
+                s.parent_id,
+                s.time_created,
+                s.time_updated,
+                p.worktree
+            FROM session s
+            JOIN project p ON p.id = s.project_id
+            WHERE s.id = ?
+            """,
+            (session_id,),
+        ).fetchone()
+        if meta_row is None:
+            return None
+
+        message_rows = conn.execute(
+            """
+            SELECT id, time_created, time_updated, data
+            FROM message
+            WHERE session_id = ?
+            ORDER BY time_created ASC, id ASC
+            """,
+            (session_id,),
+        ).fetchall()
+
+        part_rows = conn.execute(
+            """
+            SELECT id, message_id, time_created, time_updated, data
+            FROM part
+            WHERE session_id = ?
+            ORDER BY time_created ASC, id ASC
+            """,
+            (session_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    if not message_rows:
+        return None
+
+    parts_by_message: dict[str, list[dict]] = {}
+    for row in part_rows:
+        parts_by_message.setdefault(row["message_id"], []).append(parse_jsonish(row["data"]))
+
+    usage_totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+    }
+    model = None
+    turns = []
+    current_user = None
+    current_blocks = []
+
+    def flush_turn():
+        nonlocal current_user, current_blocks
+        if current_user is None:
+            current_blocks = []
+            return
+        turns.append(
+            {
+                "index": len(turns),
+                "timestamp": current_user["timestamp"],
+                "user_text": current_user["user_text"],
+                "blocks": current_blocks,
+            }
+        )
+        current_user = None
+        current_blocks = []
+
+    def begin_turn(user_text: str | None, timestamp: str | None):
+        nonlocal current_user, current_blocks
+        flush_turn()
+        current_user = {
+            "timestamp": timestamp,
+            "user_text": user_text,
+        }
+        current_blocks = []
+
+    for row in message_rows:
+        info = parse_jsonish(row["data"])
+        role = info.get("role")
+        message_parts = parts_by_message.get(row["id"], [])
+
+        if role == "user":
+            model = model or ((info.get("model") or {}).get("modelID"))
+            user_chunks = []
+            for part in message_parts:
+                if part.get("type") != "text":
+                    continue
+                text = (part.get("text") or "").strip()
+                if text:
+                    user_chunks.append(text)
+            user_text = "\n\n".join(user_chunks).strip() or None
+            begin_turn(
+                user_text,
+                isoformat_millis((info.get("time") or {}).get("created") or row["time_created"]),
+            )
+            continue
+
+        if role != "assistant" or current_user is None:
+            continue
+
+        model = model or info.get("modelID") or ((info.get("model") or {}).get("modelID"))
+        tokens = info.get("tokens") or {}
+        cache = tokens.get("cache") or {}
+        # OpenCode stores reasoning tokens separately; providers bill them as
+        # output, so roll them in.
+        usage_totals["input_tokens"] += tokens.get("input", 0) or 0
+        usage_totals["output_tokens"] += (tokens.get("output", 0) or 0) + (tokens.get("reasoning", 0) or 0)
+        usage_totals["cache_read_input_tokens"] += cache.get("read", 0) or 0
+        usage_totals["cache_creation_input_tokens"] += cache.get("write", 0) or 0
+
+        for part in message_parts:
+            part_type = part.get("type")
+            if part_type == "reasoning":
+                text = (part.get("text") or "").strip()
+                if text:
+                    current_blocks.append({"type": "thinking", "content": text})
+            elif part_type == "text":
+                text = (part.get("text") or "").strip()
+                if text:
+                    current_blocks.append({"type": "text", "content": text})
+            elif part_type == "tool":
+                current_blocks.append(
+                    {
+                        "type": "tool_use",
+                        "name": part.get("tool", ""),
+                        "summary": opencode_tool_summary(part),
+                    }
+                )
+
+    flush_turn()
+
+    worktree = (meta_row["worktree"] or "").strip()
+    directory = (meta_row["directory"] or "").strip()
+    effective_project = project_dir or directory
+    if worktree and worktree != "/":
+        effective_project = worktree
+    elif directory:
+        effective_project = directory
+
+    meta = {
+        "id": session_id,
+        "slug": None,
+        "source": "opencode",
+        "title": meta_row["title"],
+        "summary": None,
+        "project": effective_project,
+        "cwd": directory,
+        "git_branch": "",
+        "model": model or "",
+        "start_ts": isoformat_millis(meta_row["time_created"]),
+        "end_ts": isoformat_millis(meta_row["time_updated"]),
+        "turn_count": len(turns),
+        "resume_cmd": (
+            f"cd {directory} && opencode --session {session_id}"
+            if directory else f"opencode --session {session_id}"
+        ),
+        "usage": usage_totals,
+        "computer": computer,
+    }
+
+    return {"meta": meta, "turns": turns}
+
+
 def parse_session(
-    jsonl_path: Path,
+    source_path: Path,
     session_id: str,
     project_dir: str,
     computer: str | None,
@@ -776,8 +1095,10 @@ def parse_session(
 ) -> dict | None:
     """Parse a session JSONL file using the correct source-specific parser."""
     if source_kind == "codex":
-        return parse_codex_session(jsonl_path, session_id, project_dir, computer)
-    return parse_claude_session(jsonl_path, session_id, project_dir, computer)
+        return parse_codex_session(source_path, session_id, project_dir, computer)
+    if source_kind == "opencode":
+        return parse_opencode_session(source_path, session_id, project_dir, computer)
+    return parse_claude_session(source_path, session_id, project_dir, computer)
 
 
 def collect_claude_jsonl_from_dir(
@@ -848,8 +1169,75 @@ def collect_codex_jsonl(
     return results
 
 
+def collect_opencode_sessions(
+    db_path: Path,
+    computer: str | None,
+) -> list[tuple[Path, str, str, str | None, str, str]]:
+    """Collect OpenCode sessions from the local SQLite database."""
+    if not db_path.exists():
+        return []
+
+    def fetch_rows(read_path: Path) -> list[sqlite3.Row]:
+        conn = sqlite3.connect(read_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA query_only = ON")
+            return conn.execute(
+                """
+                SELECT
+                    s.id AS session_id,
+                    s.directory AS directory,
+                    p.worktree AS worktree,
+                    s.time_updated AS session_updated,
+                    (SELECT COUNT(*) FROM message m WHERE m.session_id = s.id) AS message_count,
+                    (SELECT COALESCE(MAX(m.time_updated), 0) FROM message m WHERE m.session_id = s.id) AS message_updated,
+                    (SELECT COUNT(*) FROM part p2 WHERE p2.session_id = s.id) AS part_count,
+                    (SELECT COALESCE(MAX(p2.time_updated), 0) FROM part p2 WHERE p2.session_id = s.id) AS part_updated
+                FROM session s
+                JOIN project p ON p.id = s.project_id
+                ORDER BY s.time_updated ASC, s.id ASC
+                """
+            ).fetchall()
+        finally:
+            conn.close()
+
+    try:
+        rows = fetch_rows(db_path)
+    except sqlite3.OperationalError:
+        # In some environments the DB is readable as a file but SQLite cannot
+        # safely open it in place. Retrying against a temp copy preserves export.
+        try:
+            with tempfile.TemporaryDirectory(prefix="opencode-db-") as tmpdir:
+                copied_db = Path(tmpdir) / db_path.name
+                shutil.copy2(db_path, copied_db)
+                rows = fetch_rows(copied_db)
+        except sqlite3.OperationalError as exc:
+            print(f"WARNING: Failed to read OpenCode database {db_path}: {exc}", file=sys.stderr)
+            return []
+
+    results = []
+    for row in rows:
+        worktree = (row["worktree"] or "").strip()
+        directory = (row["directory"] or "").strip()
+        project_dir = worktree if worktree and worktree != "/" else directory
+        fingerprint = ":".join(
+            str(
+                value if value is not None else ""
+            )
+            for value in (
+                row["session_updated"],
+                row["message_count"],
+                row["message_updated"],
+                row["part_count"],
+                row["part_updated"],
+            )
+        )
+        results.append((db_path, row["session_id"], project_dir, computer, "opencode", fingerprint))
+    return results
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Parse Claude Code session logs")
+    parser = argparse.ArgumentParser(description="Ingest Claude, Codex, and OpenCode sessions into SQLite")
     parser.add_argument(
         "--claude-dir",
         default="~/.claude/projects",
@@ -857,8 +1245,8 @@ def main():
     )
     parser.add_argument(
         "--output",
-        default="./public/data/",
-        help="Output directory (default: ./public/data/)",
+        default="./generated/parsed",
+        help="Output directory or SQLite file path (default: ./generated/parsed -> generated/parsed/sessions.sqlite)",
     )
     parser.add_argument(
         "--session-id",
@@ -886,32 +1274,81 @@ def main():
         default=3,
         help="Maximum directory depth to scan below --codex-search-root (default: 3).",
     )
+    parser.add_argument(
+        "--opencode-db",
+        default="~/.local/share/opencode/opencode.db",
+        help="OpenCode SQLite session database (default: ~/.local/share/opencode/opencode.db).",
+    )
     args = parser.parse_args()
 
     claude_dir = Path(os.path.expanduser(args.claude_dir))
     codex_search_root = Path(os.path.expanduser(args.codex_search_root))
-    output_dir = Path(args.output)
+    opencode_db = Path(os.path.expanduser(args.opencode_db))
+    output_target = Path(args.output)
+    database_path = resolve_database_path(output_target)
+    legacy_output_root = None
+    if output_target.exists() and output_target.is_dir():
+        legacy_output_root = output_target
+    elif output_target.suffix == "":
+        legacy_output_root = output_target
+    opencode_tempdir: tempfile.TemporaryDirectory[str] | None = None
+
+    if opencode_db.exists():
+        try:
+            conn = sqlite3.connect(f"file:{opencode_db}?mode=ro", uri=True)
+            try:
+                conn.execute("PRAGMA schema_version").fetchone()
+            finally:
+                conn.close()
+        except sqlite3.OperationalError:
+            # Keep a temp copy alive for the whole run so both discovery and
+            # per-session parsing can read the same accessible database path.
+            opencode_tempdir = tempfile.TemporaryDirectory(prefix="opencode-db-")
+            copied_opencode_db = Path(opencode_tempdir.name) / opencode_db.name
+            shutil.copy2(opencode_db, copied_opencode_db)
+            opencode_db = copied_opencode_db
 
     if not claude_dir.exists():
-        print(f"ERROR: Claude directory not found: {claude_dir}", file=sys.stderr)
-        sys.exit(1)
+        print(f"WARNING: Claude directory not found: {claude_dir}", file=sys.stderr)
+
+    if legacy_output_root is not None:
+        legacy_index = legacy_output_root / "index.json"
+        legacy_sessions_dir = legacy_output_root / "sessions"
+        if legacy_index.exists():
+            legacy_index.unlink()
+        if legacy_sessions_dir.exists():
+            shutil.rmtree(legacy_sessions_dir)
 
     # Collect all JSONL sources: (path, session_id, project, computer_name, source_kind)
-    all_jsonl: list[tuple[Path, str, str, str | None, str]] = []
+    all_jsonl: list[tuple[Path, str, str, str | None, str, str | None]] = []
 
     # 1. Local Claude sessions
-    all_jsonl.extend(collect_claude_jsonl_from_dir(claude_dir, args.computer))
+    all_jsonl.extend(
+        (path, session_id, project, computer, source_kind, None)
+        for path, session_id, project, computer, source_kind in collect_claude_jsonl_from_dir(
+            claude_dir, args.computer
+        )
+    )
 
     # 2. Local Codex sessions
     codex_jsonl = collect_codex_jsonl(codex_search_root, args.codex_max_depth, args.computer)
-    all_jsonl.extend(codex_jsonl)
+    all_jsonl.extend(
+        (path, session_id, project, computer, source_kind, None)
+        for path, session_id, project, computer, source_kind in codex_jsonl
+    )
     if codex_jsonl:
         print(
             f"Found {len(codex_jsonl)} local Codex sessions under {codex_search_root} "
             f"(depth <= {args.codex_max_depth})"
         )
 
-    # 3. Imported Claude archives
+    # 3. Local OpenCode sessions
+    opencode_sessions = collect_opencode_sessions(opencode_db, args.computer)
+    all_jsonl.extend(opencode_sessions)
+    if opencode_sessions:
+        print(f"Found {len(opencode_sessions)} local OpenCode sessions in {opencode_db}")
+
+    # 4. Imported Claude archives
     if args.imports_dir:
         imports_path = Path(args.imports_dir)
         if imports_path.is_dir():
@@ -945,10 +1382,20 @@ def main():
                 # The tar contains projects/ at the top level
                 projects_subdir = extract_dir / "projects"
                 if projects_subdir.is_dir():
-                    all_jsonl.extend(collect_claude_jsonl_from_dir(projects_subdir, comp_name))
+                    all_jsonl.extend(
+                        (path, session_id, project, computer, source_kind, None)
+                        for path, session_id, project, computer, source_kind in collect_claude_jsonl_from_dir(
+                            projects_subdir, comp_name
+                        )
+                    )
                 else:
                     # Maybe the tar was created without the projects/ wrapper
-                    all_jsonl.extend(collect_claude_jsonl_from_dir(extract_dir, comp_name))
+                    all_jsonl.extend(
+                        (path, session_id, project, computer, source_kind, None)
+                        for path, session_id, project, computer, source_kind in collect_claude_jsonl_from_dir(
+                            extract_dir, comp_name
+                        )
+                    )
 
                 print(f"  {comp_name}: found sessions from {archive.name}")
         else:
@@ -957,8 +1404,8 @@ def main():
     # Filter to single session if requested
     if args.session_id:
         all_jsonl = [
-            (p, sid, project, computer, source_kind)
-            for p, sid, project, computer, source_kind in all_jsonl
+            (p, sid, project, computer, source_kind, fingerprint)
+            for p, sid, project, computer, source_kind, fingerprint in all_jsonl
             if sid == args.session_id
         ]
         if not all_jsonl:
@@ -967,99 +1414,91 @@ def main():
 
     total = len(all_jsonl)
     print(f"Found {total} session files")
-
-    # Create output directories
-    sessions_output_dir = output_dir / "sessions"
-    sessions_output_dir.mkdir(parents=True, exist_ok=True)
-
-    all_metas = []
+    run_started_at = datetime.now(timezone.utc).isoformat()
     processed = 0
     cached = 0
     skipped = 0
+    seen_session_ids = {session_id for _, session_id, _, _, _, _ in all_jsonl}
 
-    for i, (jsonl_path, session_id, project_decoded, computer, source_kind) in enumerate(all_jsonl, 1):
-        session_out = sessions_output_dir / f"{session_id}.json"
-        session_is_new = not session_out.exists()
+    with connect_database(database_path) as db:
+        initialize_schema(db)
+        existing_cache_keys = load_session_cache_keys(db)
 
-        # Cache: reuse output if its stored hash matches the current JSONL hash
-        # AND the computer tag matches (re-parse if computer tag changed)
-        jsonl_hash = hashlib.sha256(jsonl_path.read_bytes()).hexdigest()
-        cache_key = f"{PARSER_CACHE_VERSION}:{source_kind}:{jsonl_hash}:{computer or ''}"
-        old_title = None
-        old_summary = None
-        old_needs_title_generation = False
-        if session_out.exists():
+        for i, (source_path, session_id, project_decoded, computer, source_kind, source_fingerprint) in enumerate(all_jsonl, 1):
+            if source_fingerprint is None:
+                source_fingerprint = hashlib.sha256(source_path.read_bytes()).hexdigest()
+            cache_key = f"{PARSER_CACHE_VERSION}:{source_kind}:{source_fingerprint}:{computer or ''}"
+
+            if existing_cache_keys.get(session_id) == cache_key:
+                touch_cached_session(
+                    db,
+                    session_id,
+                    source_path=str(source_path),
+                    source_kind=source_kind,
+                    source_fingerprint=source_fingerprint,
+                    parser_cache_key=cache_key,
+                    ingested_at=run_started_at,
+                )
+                existing_cache_keys[session_id] = cache_key
+                cached += 1
+                continue
+
+            if total > 1:
+                print(f"Processing session {i}/{total}: {session_id}")
+
             try:
-                with open(session_out, encoding="utf-8") as f:
-                    existing = json.load(f)
-                meta = existing.get("meta")
-                if meta and meta.get("turn_count") and existing.get("_hash") == cache_key:
-                    all_metas.append(meta)
-                    cached += 1
-                    continue
-                # Preserve title/summary from previous run (avoid re-generating via API)
-                if meta:
-                    old_title = meta.get("title")
-                    old_summary = meta.get("summary")
-                    old_needs_title_generation = bool(
-                        meta.get("needs_title_generation")
-                    )
-            except (json.JSONDecodeError, OSError):
-                pass  # re-parse on error
+                result = parse_session(source_path, session_id, project_decoded, computer, source_kind)
+            except Exception as e:
+                print(f"  ERROR parsing {source_path}: {e}", file=sys.stderr)
+                skipped += 1
+                continue
 
-        if total > 1:
-            print(f"Processing session {i}/{total}: {session_id}")
+            if result is None:
+                print(f"  SKIP (empty): {session_id}")
+                skipped += 1
+                continue
 
-        try:
-            result = parse_session(jsonl_path, session_id, project_decoded, computer, source_kind)
-        except Exception as e:
-            print(f"  ERROR parsing {jsonl_path}: {e}", file=sys.stderr)
-            skipped += 1
-            continue
+            meta = result["meta"]
+            if not meta.get("turn_count"):
+                print(f"  SKIP (no turns): {session_id}")
+                skipped += 1
+                continue
 
-        if result is None:
-            print(f"  SKIP (empty): {session_id}")
-            skipped += 1
-            continue
+            title, title_kind, summary, summary_kind = derive_session_title_and_summary(result)
+            replace_session(
+                db,
+                session_id=session_id,
+                session_data=result,
+                source_path=str(source_path),
+                source_kind=source_kind,
+                source_fingerprint=source_fingerprint,
+                parser_cache_key=cache_key,
+                title=title,
+                title_kind=title_kind,
+                summary=summary,
+                summary_kind=summary_kind,
+                ingested_at=run_started_at,
+            )
+            existing_cache_keys[session_id] = cache_key
+            processed += 1
 
-        meta = result["meta"]
-        if not meta.get("turn_count"):
-            print(f"  SKIP (no turns): {session_id}")
-            skipped += 1
-            continue
+        deleted = 0
+        if not args.session_id:
+            deleted = prune_missing_sessions(db, seen_session_ids)
 
-        # Carry forward previously generated title/summary
-        if old_title and not meta.get("title"):
-            meta["title"] = old_title
-        if old_summary and not meta.get("summary"):
-            meta["summary"] = old_summary
+        set_app_meta(db, "generated_at", datetime.now(timezone.utc).isoformat())
+        set_app_meta(db, "last_run_mode", "incremental" if args.session_id else "full")
+        set_app_meta(db, "last_output_path", str(database_path))
+        set_app_meta(db, "last_session_filter", args.session_id or "")
+        set_app_meta(db, "parser_cache_version", PARSER_CACHE_VERSION)
 
-        meta["needs_title_generation"] = bool(
-            old_needs_title_generation
-            or (session_is_new and (not meta.get("title") or not meta.get("summary")))
-        )
-
-        result["_hash"] = cache_key
-        with open(session_out, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, separators=(",", ":"))
-
-        all_metas.append(meta)
-        processed += 1
-
-    # Sort sessions by start_ts descending
-    all_metas.sort(key=lambda m: m.get("start_ts") or "", reverse=True)
-
-    # Write index.json
-    index = {
-        "sessions": all_metas,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    index_out = output_dir / "index.json"
-    with open(index_out, "w", encoding="utf-8") as f:
-        json.dump(index, f, ensure_ascii=False, indent=2)
+        total_sessions = db.execute("SELECT COUNT(*) AS count FROM sessions").fetchone()
+        set_app_meta(db, "session_count", str(total_sessions["count"] if total_sessions else 0))
 
     print(f"\nDone: {processed} parsed, {cached} cached, {skipped} skipped")
-    print(f"Output: {output_dir}")
+    if not args.session_id:
+        print(f"Pruned: {deleted}")
+    print(f"Database: {database_path}")
 
 
 if __name__ == "__main__":

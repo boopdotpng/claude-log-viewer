@@ -1,0 +1,308 @@
+---
+import Layout from "../layouts/Layout.astro";
+import {
+  formatCompactNumber,
+  formatInteger,
+  formatSessionDate,
+  getActiveTokenTotal,
+  summarizePath,
+} from "../lib/sessions";
+import { listRuntimeSessions } from "../lib/runtime-sessions";
+
+export const prerender = false;
+
+const sessions = await listRuntimeSessions();
+const sourceOptions = [...new Set(sessions.map((session) => session.source))].sort();
+
+const totalInput = sessions.reduce((sum, session) => sum + session.usage.input_tokens, 0);
+const totalOutput = sessions.reduce((sum, session) => sum + session.usage.output_tokens, 0);
+const totalCacheRead = sessions.reduce((sum, session) => sum + session.usage.cache_read_input_tokens, 0);
+const totalCacheWrite = sessions.reduce((sum, session) => sum + session.usage.cache_creation_input_tokens, 0);
+
+const buildSearchText = (session: (typeof sessions)[number]) =>
+  [
+    session.title,
+    session.summary,
+    session.project,
+    session.cwd,
+    session.model,
+    session.source,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+---
+
+<Layout title="sessions">
+  <div class="stats-bar">
+    <span>{formatInteger(sessions.length)} sessions</span>
+    <span class="stat-sep">/</span>
+    <span>{formatCompactNumber(totalInput + totalOutput)} tokens</span>
+    <span class="stat-detail">({formatCompactNumber(totalInput)} in, {formatCompactNumber(totalOutput)} out)</span>
+    <span class="stat-sep">/</span>
+    <span>{formatCompactNumber(totalCacheRead)} cache read</span>
+    <span class="stat-sep">/</span>
+    <span>{formatCompactNumber(totalCacheWrite)} cache write</span>
+  </div>
+
+  <div class="filter-bar">
+    <input
+      id="session-search"
+      type="search"
+      placeholder="search..."
+      autocomplete="off"
+    />
+    <select id="session-source">
+      <option value="">all sources</option>
+      {sourceOptions.map((source) => <option value={source}>{source}</option>)}
+    </select>
+    <span class="result-count" id="results-count">{formatInteger(sessions.length)}</span>
+  </div>
+
+  <ul class="session-list" id="session-list">
+    {sessions.map((session) => {
+      const activeTokens = getActiveTokenTotal(session.usage);
+      const searchText = buildSearchText(session);
+
+      return (
+        <li
+          class="session-row"
+          data-search={searchText}
+          data-source={session.source}
+        >
+          <a href={`/session/${session.id}`} class="session-link">
+            <div class="session-main">
+              <span class="session-title">{session.title}</span>
+              {session.summary && (
+                <span class="session-summary">{session.summary}</span>
+              )}
+            </div>
+            <div class="session-meta">
+              {session.model && <span class="tag">{session.model}</span>}
+
+              <span class="meta-text">{formatCompactNumber(activeTokens)}</span>
+              <span class="meta-text">{formatSessionDate(session.end_date || session.date)}</span>
+              {session.project && <span class="meta-text project">{summarizePath(session.project)}</span>}
+            </div>
+          </a>
+        </li>
+      );
+    })}
+  </ul>
+
+  <div class="empty-state" id="empty-state" hidden>
+    No matches.
+  </div>
+</Layout>
+
+<style is:global>
+  .stats-bar {
+    color: var(--fg-3);
+    font-size: 0.8rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    align-items: baseline;
+  }
+
+  .stat-sep {
+    color: var(--border);
+  }
+
+  .stat-detail {
+    color: var(--fg-3);
+  }
+
+  .filter-bar {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .filter-bar input,
+  .filter-bar select {
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--fg);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.4rem 0.6rem;
+  }
+
+  .filter-bar input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .filter-bar input:focus,
+  .filter-bar select:focus {
+    outline: none;
+    border-color: var(--fg-3);
+  }
+
+  .result-count {
+    color: var(--fg-3);
+    font-size: 0.8rem;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+
+  .session-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+  }
+
+  .session-row {
+    border-bottom: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+  }
+
+  .session-row:nth-child(2n) {
+    border-right: none;
+  }
+
+  .session-link {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    height: 100%;
+    padding: 0.6rem 0.6rem;
+    text-decoration: none;
+    color: inherit;
+    min-width: 0;
+  }
+
+  .session-link:hover {
+    color: inherit;
+  }
+
+  .session-link:hover .session-title {
+    color: var(--accent);
+  }
+
+  .session-main {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    margin-bottom: 0.3rem;
+  }
+
+  .session-title {
+    font-weight: 500;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+
+  .session-summary {
+    color: var(--fg-2);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .session-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.6rem;
+    align-items: center;
+    font-size: 0.75rem;
+    color: var(--fg-3);
+  }
+
+  .tag {
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--fg-3);
+    letter-spacing: 0.02em;
+  }
+
+  .meta-text {
+    white-space: nowrap;
+  }
+
+  .meta-text.project {
+    color: var(--fg-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 200px;
+  }
+
+  .empty-state {
+    padding: 3rem 0;
+    text-align: center;
+    color: var(--fg-3);
+  }
+
+  @media (max-width: 800px) {
+    .session-list {
+      grid-template-columns: 1fr;
+    }
+
+    .session-row {
+      border-right: none;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .stats-bar {
+      font-size: 0.75rem;
+    }
+
+    .session-meta {
+      font-size: 0.7rem;
+    }
+
+    .meta-text.project {
+      display: none;
+    }
+  }
+</style>
+
+<script is:inline>
+  const searchInput = document.querySelector("#session-search");
+  const sourceSelect = document.querySelector("#session-source");
+  const rows = Array.from(document.querySelectorAll("[data-search]"));
+  const results = document.querySelector("#results-count");
+  const emptyState = document.querySelector("#empty-state");
+
+  const updateResults = () => {
+    const search = (searchInput?.value ?? "").trim().toLowerCase();
+    const source = sourceSelect?.value ?? "";
+
+    let visible = 0;
+    for (const row of rows) {
+      const matchesSearch = !search || row.dataset.search?.includes(search);
+      const matchesSource = !source || row.dataset.source === source;
+      const shouldShow = matchesSearch && matchesSource;
+      row.hidden = !shouldShow;
+      if (shouldShow) visible += 1;
+    }
+
+    if (results) {
+      results.textContent = visible.toLocaleString("en-US");
+    }
+
+    if (emptyState) {
+      emptyState.hidden = visible !== 0;
+    }
+  };
+
+  searchInput?.addEventListener("input", updateResults);
+  sourceSelect?.addEventListener("change", updateResults);
+</script>
