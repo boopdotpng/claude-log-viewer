@@ -21,16 +21,16 @@ The supported workflow is:
 - `src/pages/index.astro`: session list homepage
 - `src/pages/session/[id].astro`: individual session viewer
 
-## Local usage
+## Run modes
 
-```bash
-bun install
-./scripts/refresh_parsed.sh
-bun run build
-bun run start
-```
+There are two supported ways to run the app:
 
-For frontend work without rebuilding on every change:
+- `dev`: run the Astro dev server while reading the local SQLite runtime DB
+- `installed prod`: install user-level `systemd` services for the watcher and web server
+
+There is no separate supported "manual prod" mode in the docs anymore. If you have the services installed, use the deploy script to roll out code and parser changes.
+
+## Dev
 
 ```bash
 bun install
@@ -54,20 +54,33 @@ The SQLite database contains:
 - `session_list_items`: convenience view for the index page
 - `app_meta`: ingest metadata like schema version and last run time
 
-## Always-on local hosting
+## Installed Prod
 
-For a local-only, home-network, or Tailscale setup, the repo supports a small user-level `systemd` setup that:
+For a local-only, home-network, or Tailscale setup, the repo supports a small user-level `systemd` deployment that:
 
 1. runs `scripts/watch_live.sh` to refresh parsed data when local session sources change
 2. serves the Astro runtime from `dist/server/entry.mjs`
 
-Build the server bundle first, then install the services:
+Install it with:
 
 ```bash
 bun install
+./scripts/refresh_parsed.sh
 bun run build
 ./scripts/install_user_systemd.sh
 ```
+
+To deploy updates after UI, backend, parser, or schema changes:
+
+```bash
+./scripts/deploy_user_systemd.sh
+```
+
+That script:
+
+- rebuilds the Astro server bundle
+- refreshes the SQLite runtime database
+- restarts the watcher and web services
 
 To remove everything created by the installer and reset for another test run:
 
@@ -96,6 +109,14 @@ systemctl --user status claude-log-viewer-web.service
 journalctl --user -u claude-log-viewer-watch.service -n 100 --no-pager
 journalctl --user -u claude-log-viewer-web.service -n 100 --no-pager
 ```
+
+## What Needs Rebuilding
+
+- If you change Astro pages, layouts, or server code, run `bun run build` before restarting the web service.
+- If you change the parser or SQLite schema, run `./scripts/refresh_parsed.sh` so the runtime DB is regenerated or migrated.
+- `./scripts/deploy_user_systemd.sh` does both, so it is the normal update path for an installed deployment.
+
+The SQLite schema is defined in [scripts/session_database.py](/home/boop/web/claude-log-viewer/scripts/session_database.py:1).
 
 ## Installer Direction
 

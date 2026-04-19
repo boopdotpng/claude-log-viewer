@@ -14,6 +14,7 @@
     "watch-live": "./scripts/watch_live.sh",
     "serve-runtime": "./scripts/serve_dist.sh",
     "install-systemd": "./scripts/install_user_systemd.sh",
+    "deploy-systemd": "./scripts/deploy_user_systemd.sh",
     "uninstall-systemd": "./scripts/uninstall_user_systemd.sh"
   },
   "dependencies": {
