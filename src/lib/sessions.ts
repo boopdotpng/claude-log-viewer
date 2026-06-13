@@ -27,6 +27,13 @@ export function getTrackedTokenTotal(usage: SessionUsage): number {
   );
 }
 
+export function normalizeModelName(model: string | undefined): string {
+  const value = (model || "").trim();
+  return value.replace(/^claude-(opus|sonnet)-(\d+)-(\d+)$/i, (_, family, major, minor) =>
+    `claude-${family.toLowerCase()}-${major}.${minor}`
+  );
+}
+
 export function formatInteger(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
@@ -48,6 +55,41 @@ export function formatSessionDate(value: string): string {
     month: "short",
     day: "numeric",
   });
+}
+
+export function getSessionDurationMs(start: string, end: string): number {
+  const startDate = parseSessionDate(start);
+  const endDate = parseSessionDate(end);
+  if (!startDate || !endDate) {
+    return 0;
+  }
+  return Math.max(0, endDate.getTime() - startDate.getTime());
+}
+
+export function formatDuration(ms: number): string {
+  if (ms < 1000) {
+    return "";
+  }
+
+  const totalSeconds = Math.round(ms / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+
+  const totalMinutes = Math.round(totalSeconds / 60);
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m`;
+  }
+
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours < 24) {
+    const minutes = totalMinutes % 60;
+    return minutes > 0 ? `${totalHours}h ${minutes}m` : `${totalHours}h`;
+  }
+
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
 }
 
 export function summarizePath(value: string): string {

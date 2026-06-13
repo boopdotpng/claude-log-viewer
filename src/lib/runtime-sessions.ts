@@ -62,6 +62,7 @@ export type RuntimeSessionListItem = {
   model: string;
   date: string;
   end_date: string;
+  turn_count: number;
   usage: SessionUsage;
   resume_cmd: string;
   followup_supported: boolean;
@@ -272,6 +273,71 @@ function getAssistantMarkdown(turn: ParsedSessionTurn): string {
     .map((block) => cleanAssistantText(block.content ?? ""))
     .filter(Boolean)
     .join("\n\n");
+}
+
+export function getTurnUserMarkdown(turn: ParsedSessionTurn): string {
+  return cleanUserText(turn.user_text ?? "");
+}
+
+export function getTurnAssistantMarkdown(turn: ParsedSessionTurn): string {
+  return getAssistantMarkdown(turn);
+}
+
+function appendMarkdownSection(lines: string[], title: string, content: string) {
+  const normalized = content.trim();
+  if (!normalized) {
+    return;
+  }
+
+  lines.push(`#### ${title}`, "", normalized, "");
+}
+
+export function sessionToMarkdown(session: ParsedSessionRecord): string {
+  const title = inferSessionTitle(session).replace(/\s+/gu, " ").trim() || session.meta.id;
+  const lines: string[] = [`# ${title}`, "", "## Metadata", ""];
+  const metadata: Array<[string, string | number | undefined]> = [
+    ["Session ID", session.meta.id],
+    ["Source", session.meta.source],
+    ["Model", session.meta.model],
+    ["Project", session.meta.project],
+    ["Working directory", session.meta.cwd],
+    ["Git branch", session.meta.git_branch],
+    ["Started", session.meta.start_ts],
+    ["Ended", session.meta.end_ts],
+    ["Turns", session.meta.turn_count ?? session.turns.length],
+    ["Input tokens", session.meta.usage.input_tokens],
+    ["Output tokens", session.meta.usage.output_tokens],
+    ["Cache read tokens", session.meta.usage.cache_read_input_tokens],
+    ["Cache creation tokens", session.meta.usage.cache_creation_input_tokens],
+  ];
+
+  for (const [label, value] of metadata) {
+    if (value === undefined || value === "") {
+      continue;
+    }
+    lines.push(`- **${label}:** ${value}`);
+  }
+
+  const summary = inferSessionSummary(session).trim();
+  if (summary) {
+    lines.push("", "## Summary", "", summary);
+  }
+
+  lines.push("", "## Transcript", "");
+  for (const turn of session.turns ?? []) {
+    const userMarkdown = getTurnUserMarkdown(turn);
+    const assistantMarkdown = getTurnAssistantMarkdown(turn);
+    if (!userMarkdown && !assistantMarkdown) {
+      continue;
+    }
+
+    const timestamp = turn.timestamp ? ` - ${turn.timestamp}` : "";
+    lines.push(`### Turn ${turn.index + 1}${timestamp}`, "");
+    appendMarkdownSection(lines, "User", userMarkdown);
+    appendMarkdownSection(lines, "Assistant", assistantMarkdown);
+  }
+
+  return `${lines.join("\n").replace(/\n{3,}/gu, "\n\n").trim()}\n`;
 }
 
 function usageFromRow(row: SessionRow): SessionUsage {
@@ -508,6 +574,7 @@ export async function listRuntimeSessions(): Promise<RuntimeSessionListItem[]> {
       model: row.model || "",
       date: row.start_ts || "",
       end_date: row.end_ts || row.start_ts || "",
+      turn_count: row.turn_count || 0,
       usage: usageFromRow(row),
       resume_cmd: row.resume_cmd || "",
       followup_supported: Boolean(row.resume_cmd),
@@ -518,8 +585,8 @@ export async function listRuntimeSessions(): Promise<RuntimeSessionListItem[]> {
 }
 
 export async function renderTurn(turn: ParsedSessionTurn): Promise<RenderedTurn | null> {
-  const userMarkdown = cleanUserText(turn.user_text ?? "");
-  const assistantMarkdown = getAssistantMarkdown(turn);
+  const userMarkdown = getTurnUserMarkdown(turn);
+  const assistantMarkdown = getTurnAssistantMarkdown(turn);
 
   const [userHtml, assistantHtml] = await Promise.all([
     renderMarkdown(userMarkdown),

@@ -4,8 +4,10 @@ import {
   formatCompactNumber,
   formatSessionDate,
   getActiveTokenTotal,
+  normalizeModelName,
   summarizePath,
 } from "../../lib/sessions";
+import { estimateSessionCost, formatCurrency } from "../../lib/model-pricing";
 import {
   inferSessionSummary,
   inferSessionTitle,
@@ -28,68 +30,129 @@ const activeTokens = session ? getActiveTokenTotal(session.meta.usage) : 0;
 const displayTitle = session ? inferSessionTitle(session) : "";
 const displaySummary = session ? inferSessionSummary(session) : "";
 const canFollowUp = isFollowupEnabled(session);
+const sessionCost = session ? estimateSessionCost(session.meta.model, session.meta.usage) : 0;
+
+const formatTurnStamp = (value: string) => {
+  if (!value) {
+    return "";
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return "";
+  }
+  return parsed.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+};
 ---
 
-<Layout title={displayTitle || "Session not found"}>
+<Layout title={displayTitle || "Session not found"} width="narrow">
   {!session ? (
-    <article>
-      <header class="doc-header">
-        <h1 class="doc-title">Session not found</h1>
-        <p class="doc-summary">The runtime session record for this id is missing.</p>
-      </header>
+    <article class="missing">
+      <h1>session not found</h1>
+      <p>The runtime session record for this id is missing.</p>
+      <a class="btn" href="/">back to sessions</a>
     </article>
   ) : (
   <article>
-    <header class="doc-header">
+    <header class="doc-head">
+      <div class="doc-head-top">
+        <div class="doc-head-line">
+          <span class="src-dot" data-source={(session.meta.source || "").toLowerCase()} title={session.meta.source}></span>
+          <span class="doc-source">{session.meta.source}</span>
+          <span class="doc-id">{session.meta.id}</span>
+        </div>
+        <a class="btn export-link" href={`/api/export?id=${encodeURIComponent(session.meta.id)}`} download>
+          export
+        </a>
+      </div>
       <h1 class="doc-title">{displayTitle || session.meta.id}</h1>
       {displaySummary && <p class="doc-summary">{displaySummary}</p>}
 
-      <div class="doc-meta">
-        <span class="tag">{session.meta.source}</span>
-        {session.meta.model && <span class="tag">{session.meta.model}</span>}
-        <span id="session-date">{formatSessionDate(session.meta.end_ts || session.meta.start_ts || "")}</span>
-        <span id="session-turn-count">{session.meta.turn_count ?? renderedTurns.length} turns</span>
-        <span id="session-token-summary">{formatCompactNumber(activeTokens)} tokens ({formatCompactNumber(session.meta.usage.input_tokens)} in / {formatCompactNumber(session.meta.usage.output_tokens)} out)</span>
-        {session.meta.usage.cache_read_input_tokens > 0 && (
-          <span id="session-cache-read">{formatCompactNumber(session.meta.usage.cache_read_input_tokens)} cache read</span>
+      <dl class="fact-row">
+        {session.meta.model && (
+          <div class="fact">
+            <dt>model</dt>
+            <dd>{normalizeModelName(session.meta.model)}</dd>
+          </div>
         )}
-        {session.meta.project && <span>{summarizePath(session.meta.project)}</span>}
-        {session.meta.git_branch && <span>{session.meta.git_branch}</span>}
-      </div>
+        <div class="fact">
+          <dt>date</dt>
+          <dd id="session-date">{formatSessionDate(session.meta.end_ts || session.meta.start_ts || "")}</dd>
+        </div>
+        <div class="fact">
+          <dt>turns</dt>
+          <dd id="session-turn-count">{session.meta.turn_count ?? renderedTurns.length}</dd>
+        </div>
+        <div class="fact">
+          <dt>tokens</dt>
+          <dd id="session-token-summary">{formatCompactNumber(activeTokens)} ({formatCompactNumber(session.meta.usage.input_tokens)} in / {formatCompactNumber(session.meta.usage.output_tokens)} out)</dd>
+        </div>
+        <div class="fact" hidden={session.meta.usage.cache_read_input_tokens <= 0}>
+          <dt>cache read</dt>
+          <dd id="session-cache-read">{session.meta.usage.cache_read_input_tokens > 0 ? formatCompactNumber(session.meta.usage.cache_read_input_tokens) : ""}</dd>
+        </div>
+        {sessionCost > 0 && (
+          <div class="fact">
+            <dt>est. cost</dt>
+            <dd class="fact-cost">{formatCurrency(sessionCost)}</dd>
+          </div>
+        )}
+        {session.meta.project && (
+          <div class="fact">
+            <dt>project</dt>
+            <dd>{summarizePath(session.meta.project)}</dd>
+          </div>
+        )}
+        {session.meta.git_branch && (
+          <div class="fact">
+            <dt>branch</dt>
+            <dd>{session.meta.git_branch}</dd>
+          </div>
+        )}
+      </dl>
     </header>
 
     {canFollowUp && (
       <section class="followup-panel">
         <form id="followup-form" class="followup-form" data-session-id={session.meta.id}>
-          <label class="followup-label" for="followup-prompt">Follow up</label>
+          <label class="visually-hidden" for="followup-prompt">Follow up</label>
           <textarea
             id="followup-prompt"
             name="prompt"
             rows="1"
-            placeholder="Send another message to this Codex session..."
+            placeholder="send a follow-up to this Codex session…"
             required
           />
           <div class="followup-actions">
-            <span class="followup-hint">Enter to send, Shift+Enter for newline</span>
+            <span class="followup-hint">enter to send · shift+enter for newline</span>
             <span id="followup-status" class="followup-status" aria-live="polite"></span>
-            <button type="submit">Send</button>
+            <button type="submit" class="btn btn--primary">send</button>
           </div>
         </form>
       </section>
     )}
 
-    <div class="doc-content" id="turn-list">
+    <div class="transcript" id="turn-list">
       {renderedTurns.map((turn) => (
         <section class="turn" data-turn-index={turn.index}>
+          <header class="turn-head">
+            <span class="turn-no">#{turn.index + 1}</span>
+            {formatTurnStamp(turn.timestamp) && <time class="turn-time">{formatTurnStamp(turn.timestamp)}</time>}
+          </header>
           {turn.userHtml && (
-            <div class="turn-block">
-              <p class="turn-label">User</p>
+            <div class="turn-block turn-block--user">
+              <p class="turn-role">user</p>
               <div class="markdown-body" set:html={turn.userHtml} />
             </div>
           )}
           {turn.assistantHtml && (
-            <div class="turn-block">
-              <p class="turn-label">Assistant</p>
+            <div class="turn-block turn-block--assistant">
+              <p class="turn-role">assistant</p>
               <div class="markdown-body" set:html={turn.assistantHtml} />
             </div>
           )}
@@ -101,109 +164,23 @@ const canFollowUp = isFollowupEnabled(session);
 </Layout>
 
 <style is:global>
-  .shell {
-    max-width: 860px;
+  .missing {
+    padding: 4rem 0;
+    text-align: center;
+    color: var(--fg-muted);
   }
 
-  .back-link {
-    display: inline-block;
-    font-size: 0.8rem;
-    color: var(--fg-3);
-    margin-bottom: 1.5rem;
-  }
-
-  .back-link:hover {
-    color: var(--accent);
-  }
-
-  .doc-header {
-    margin-bottom: 2rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .doc-title {
+  .missing h1 {
+    color: var(--fg-strong);
+    font-size: 1.3rem;
     margin: 0 0 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 1.5rem;
-    font-weight: 600;
-    line-height: 1.25;
-    letter-spacing: -0.02em;
   }
 
-  .doc-summary {
-    margin: 0 0 0.75rem;
-    color: var(--fg-2);
-    font-size: 0.875rem;
-    line-height: 1.5;
-    max-width: 640px;
-  }
-
-  .doc-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.75rem;
-    align-items: center;
-    font-size: 0.775rem;
-    color: var(--fg-3);
-  }
-
-  .doc-meta .tag {
-    font-size: 0.7rem;
-    padding: 0.1rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    color: var(--fg-3);
-  }
-
-  .doc-content {
-    padding-bottom: 12rem;
-  }
-
-  .turn {
-    padding: 1rem 0 1.5rem;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .turn-block + .turn-block {
+  .missing .btn {
     margin-top: 1rem;
   }
 
-  .turn-label {
-    margin: 0 0 0.5rem;
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--fg-3);
-  }
-
-  .followup-panel {
-    position: fixed;
-    inset-inline: 0;
-    bottom: 1rem;
-    z-index: 20;
-    display: flex;
-    justify-content: center;
-    pointer-events: none;
-    padding-inline: 0.75rem;
-    margin: 0;
-  }
-
-  .followup-form {
-    width: min(860px, 100%);
-    display: grid;
-    gap: 0.55rem;
-    pointer-events: auto;
-    padding: 0.7rem;
-    border: 1px solid color-mix(in srgb, var(--border) 88%, var(--fg) 12%);
-    border-radius: 26px;
-    background: color-mix(in srgb, var(--bg) 88%, var(--hover) 12%);
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.16);
-    backdrop-filter: blur(18px);
-  }
-
-  .followup-label {
+  .visually-hidden {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -215,18 +192,215 @@ const canFollowUp = isFollowupEnabled(session);
     border: 0;
   }
 
+  /* ---------- header ---------- */
+  .doc-head {
+    margin-bottom: 2rem;
+  }
+
+  .doc-head-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .doc-head-line {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.72rem;
+    min-width: 0;
+    padding-top: 0.42rem;
+  }
+
+  .doc-source {
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--fg-soft);
+  }
+
+  .doc-id {
+    color: var(--fg-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .export-link {
+    flex-shrink: 0;
+    text-transform: lowercase;
+  }
+
+  .doc-title {
+    margin: 0 0 0.5rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--fg-strong);
+    overflow-wrap: break-word;
+  }
+
+  .doc-summary {
+    margin: 0 0 1rem;
+    color: var(--fg-soft);
+    font-size: 0.875rem;
+    line-height: 1.55;
+    max-width: 640px;
+  }
+
+  .fact-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.75rem;
+    margin: 0;
+    padding: 0.85rem 1rem;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .fact {
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+    min-width: 0;
+  }
+
+  .fact[hidden] {
+    display: none;
+  }
+
+  .fact dt {
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+  }
+
+  .fact dd {
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 18rem;
+  }
+
+  .fact-cost {
+    color: var(--ok);
+    font-weight: 600;
+  }
+
+  /* ---------- transcript ---------- */
+  .transcript {
+    padding-bottom: 12rem;
+  }
+
+  .turn {
+    padding: 1.25rem 0 1.5rem;
+  }
+
+  .turn + .turn {
+    border-top: 1px solid var(--border-soft);
+  }
+
+  .turn-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.7rem;
+    color: var(--fg-faint);
+  }
+
+  .turn-no {
+    font-weight: 700;
+  }
+
+  .turn-block {
+    position: relative;
+  }
+
+  .turn-block + .turn-block {
+    margin-top: 1rem;
+  }
+
+  .turn-role {
+    margin: 0 0 0.4rem;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
+  .turn-block--user {
+    background: var(--surface-note);
+    border: 1px solid var(--border-soft);
+    border-left: 3px solid var(--src-codex);
+    border-radius: var(--radius-sm);
+    padding: 0.75rem 1rem;
+  }
+
+  .turn-block--user .turn-role {
+    color: var(--src-codex);
+  }
+
+  .turn-block--user .markdown-body {
+    font-size: 0.95rem;
+  }
+
+  .turn-block--assistant {
+    border-left: 3px solid var(--border);
+    padding: 0.25rem 0 0.25rem 1rem;
+  }
+
+  .turn-block--assistant .turn-role {
+    color: var(--accent);
+  }
+
+  /* ---------- follow-up composer ---------- */
+  .followup-panel {
+    position: fixed;
+    inset-inline: 0;
+    bottom: 1rem;
+    z-index: 60;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+    padding-inline: 0.75rem;
+    margin: 0;
+  }
+
+  .followup-form {
+    width: min(880px, 100%);
+    display: grid;
+    gap: 0.45rem;
+    pointer-events: auto;
+    padding: 0.65rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    box-shadow: 0 18px 42px rgba(var(--shadow-rgb), 0.22);
+    backdrop-filter: blur(16px);
+  }
+
   .followup-form textarea {
     width: 100%;
     min-height: 3.25rem;
     max-height: 12rem;
     resize: none;
     font: inherit;
+    font-size: 0.875rem;
     color: var(--fg);
     line-height: 1.5;
     background: transparent;
     border: none;
-    border-radius: 18px;
-    padding: 0.65rem 0.9rem 0.25rem;
+    padding: 0.55rem 0.7rem 0.15rem;
   }
 
   .followup-form textarea:focus {
@@ -238,25 +412,19 @@ const canFollowUp = isFollowupEnabled(session);
     justify-content: space-between;
     align-items: center;
     gap: 0.75rem;
-    padding: 0 0.35rem 0.1rem 0.35rem;
+    padding: 0 0.25rem 0.05rem;
     min-height: 2rem;
   }
 
   .followup-hint {
-    color: var(--fg-3);
-    font-size: 0.72rem;
+    color: var(--fg-faint);
+    font-size: 0.7rem;
   }
 
-  .followup-form button {
-    font: inherit;
-    font-size: 0.82rem;
-    border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
-    border-radius: 999px;
-    padding: 0.46rem 0.92rem;
-    background: var(--fg);
-    color: var(--bg);
-    cursor: pointer;
-    flex-shrink: 0;
+  .followup-status {
+    color: var(--fg-muted);
+    font-size: 0.75rem;
+    margin-left: auto;
   }
 
   .followup-form button:disabled {
@@ -264,29 +432,32 @@ const canFollowUp = isFollowupEnabled(session);
     cursor: wait;
   }
 
-  .followup-status {
-    color: var(--fg-3);
-    font-size: 0.8rem;
-    margin-left: auto;
-  }
-
   @media (max-width: 640px) {
+    .doc-head-top {
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .doc-head-line {
+      padding-top: 0;
+    }
+
     .doc-title {
       font-size: 1.2rem;
     }
 
-    .doc-content {
+    .fact-row {
+      gap: 0.6rem 1.1rem;
+      padding: 0.7rem 0.8rem;
+    }
+
+    .transcript {
       padding-bottom: 11rem;
     }
 
     .followup-panel {
       bottom: 0.75rem;
       padding-inline: 0.5rem;
-    }
-
-    .followup-form {
-      padding: 0.55rem;
-      border-radius: 22px;
     }
 
     .followup-actions {
@@ -297,13 +468,12 @@ const canFollowUp = isFollowupEnabled(session);
     .followup-hint {
       width: 100%;
       order: 3;
-      font-size: 0.68rem;
+      font-size: 0.66rem;
     }
 
     .followup-status {
       margin-left: 0;
       margin-right: auto;
-      font-size: 0.75rem;
     }
   }
 </style>
@@ -317,18 +487,12 @@ const canFollowUp = isFollowupEnabled(session);
   const tokenSummary = document.querySelector("#session-token-summary");
   const cacheRead = document.querySelector("#session-cache-read");
   const sessionDate = document.querySelector("#session-date");
-  const syncComposerHeight = () => {
-    const composer = document.querySelector(".followup-panel");
-    if (!composer) return;
-    document.documentElement.style.setProperty("--followup-offset", `${composer.offsetHeight + 32}px`);
-  };
 
   const autosizePrompt = () => {
     if (!(promptField instanceof HTMLTextAreaElement)) return;
     promptField.style.height = "0px";
     const nextHeight = Math.min(promptField.scrollHeight, 192);
     promptField.style.height = `${Math.max(nextHeight, 52)}px`;
-    syncComposerHeight();
   };
 
   const formatCompactNumber = (value) =>
@@ -349,22 +513,41 @@ const canFollowUp = isFollowupEnabled(session);
     });
   };
 
+  const formatTurnStamp = (value) => {
+    if (!value) return "";
+    const parsed = new Date(value);
+    if (Number.isNaN(parsed.getTime())) return "";
+    return parsed.toLocaleString("en-US", {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  };
+
   const renderTurn = (turn) => {
     const section = document.createElement("section");
     section.className = "turn";
     section.dataset.turnIndex = String(turn.index);
 
+    const stamp = formatTurnStamp(turn.timestamp);
+    section.insertAdjacentHTML(
+      "beforeend",
+      `<header class="turn-head"><span class="turn-no">#${turn.index + 1}</span>${stamp ? `<time class="turn-time">${stamp}</time>` : ""}</header>`,
+    );
+
     if (turn.userHtml) {
       section.insertAdjacentHTML(
         "beforeend",
-        `<div class="turn-block"><p class="turn-label">User</p><div class="markdown-body">${turn.userHtml}</div></div>`,
+        `<div class="turn-block turn-block--user"><p class="turn-role">user</p><div class="markdown-body">${turn.userHtml}</div></div>`,
       );
     }
 
     if (turn.assistantHtml) {
       section.insertAdjacentHTML(
         "beforeend",
-        `<div class="turn-block"><p class="turn-label">Assistant</p><div class="markdown-body">${turn.assistantHtml}</div></div>`,
+        `<div class="turn-block turn-block--assistant"><p class="turn-role">assistant</p><div class="markdown-body">${turn.assistantHtml}</div></div>`,
       );
     }
 
@@ -372,7 +555,6 @@ const canFollowUp = isFollowupEnabled(session);
   };
 
   autosizePrompt();
-  window.addEventListener("resize", syncComposerHeight);
   promptField?.addEventListener("input", autosizePrompt);
   promptField?.addEventListener("keydown", (event) => {
     if (!(promptField instanceof HTMLTextAreaElement)) return;
@@ -396,7 +578,7 @@ const canFollowUp = isFollowupEnabled(session);
     }
     promptField.disabled = true;
     if (status) {
-      status.textContent = "Waiting for Codex...";
+      status.textContent = "waiting for codex…";
     }
 
     try {
@@ -420,15 +602,19 @@ const canFollowUp = isFollowupEnabled(session);
       const meta = payload.meta;
       if (meta) {
         if (turnCount) {
-          turnCount.textContent = `${meta.turn_count ?? ""} turns`;
+          turnCount.textContent = `${meta.turn_count ?? ""}`;
         }
         if (tokenSummary && meta.usage) {
           const active = (meta.usage.input_tokens || 0) + (meta.usage.output_tokens || 0);
-          tokenSummary.textContent = `${formatCompactNumber(active)} tokens (${formatCompactNumber(meta.usage.input_tokens || 0)} in / ${formatCompactNumber(meta.usage.output_tokens || 0)} out)`;
+          tokenSummary.textContent = `${formatCompactNumber(active)} (${formatCompactNumber(meta.usage.input_tokens || 0)} in / ${formatCompactNumber(meta.usage.output_tokens || 0)} out)`;
         }
         if (cacheRead && meta.usage) {
           const cacheValue = meta.usage.cache_read_input_tokens || 0;
-          cacheRead.textContent = cacheValue > 0 ? `${formatCompactNumber(cacheValue)} cache read` : "";
+          cacheRead.textContent = cacheValue > 0 ? formatCompactNumber(cacheValue) : "";
+          const fact = cacheRead.closest(".fact");
+          if (fact) {
+            fact.hidden = cacheValue <= 0;
+          }
         }
         if (sessionDate) {
           sessionDate.textContent = formatSessionDate(meta.end_ts || meta.start_ts || "");
@@ -438,7 +624,7 @@ const canFollowUp = isFollowupEnabled(session);
       promptField.value = "";
       autosizePrompt();
       if (status) {
-        status.textContent = "Response added.";
+        status.textContent = "response added.";
       }
     } catch (error) {
       if (status) {

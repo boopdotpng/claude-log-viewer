@@ -2,9 +2,13 @@
 const {
   title = "sessions",
   description = "Agent session archive.",
+  width = "default",
 } = Astro.props;
 
-const fullTitle = title === "sessions" ? title : `${title} — sessions`;
+const fullTitle = title === "sessions" ? "logbook · agent sessions" : `${title} · logbook`;
+const path = Astro.url.pathname;
+const onSessions = path === "/" || path.startsWith("/session");
+const onModels = path.startsWith("/models");
 ---
 
 <!DOCTYPE html>
@@ -51,34 +55,97 @@ const fullTitle = title === "sessions" ? title : `${title} — sessions`;
       }
 
       :root {
-        --bg: #fafaf8;
-        --fg: #1a1a1a;
-        --fg-2: #555;
-        --fg-3: #888;
-        --accent: #b3472f;
-        --border: #e0e0dc;
-        --hover: #f4f4f0;
-        --font-mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-        --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        /* surfaces */
+        --bg: #f3f1ea;
+        --surface: #fbfaf6;
+        --surface-soft: #eceae1;
+        --surface-elev: #fbfaf6;
+        --surface-note: #edebe2;
+
+        /* lines */
+        --border: #dcd8ca;
+        --border-soft: #e3e0d4;
+        --border-muted: #e3e0d4;
+        --border-strong: #c2bdab;
+
+        /* ink */
+        --fg: #23262d;
+        --fg-strong: #14161a;
+        --fg-soft: #4d535e;
+        --fg-muted: #6e7480;
+        --fg-faint: #989eaa;
+        --fg-subtle: #989eaa;
+
+        /* signal */
+        --accent: #b05a1c;
+        --accent-ink: #fff;
+        --ok: #1d7c4d;
+
+        /* source identities */
+        --src-claude: #c2552e;
+        --src-codex: #2a6cab;
+        --src-opencode: #6d4fa3;
+        --src-default: #6e7480;
+
+        /* overlays / shadows (markdown.css contract) */
+        --shadow-rgb: 20, 22, 26;
+        --overlay-bg: rgba(18, 20, 24, 0.82);
+        --overlay-text: #f2f3f5;
+        --overlay-text-muted: rgba(242, 243, 245, 0.72);
+        --overlay-control-bg: rgba(18, 20, 24, 0.55);
+        --overlay-control-border: rgba(255, 255, 255, 0.28);
+
+        --font-mono: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo,
+          Monaco, Consolas, monospace;
+        --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Helvetica Neue", sans-serif;
+
+        --radius: 8px;
+        --radius-sm: 5px;
+        --shell-max: 1180px;
       }
 
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #141414;
-          --fg: #e0e0e0;
-          --fg-2: #999;
-          --fg-3: #666;
-          --accent: #ef7d54;
-          --border: #2a2a2a;
-          --hover: #1e1e1e;
+          --bg: #0d1014;
+          --surface: #14181e;
+          --surface-soft: #1c222a;
+          --surface-elev: #171c23;
+          --surface-note: #151b22;
+
+          --border: #232a33;
+          --border-soft: #1f252d;
+          --border-muted: #1f252d;
+          --border-strong: #3a434e;
+
+          --fg: #d5dbe3;
+          --fg-strong: #f1f4f8;
+          --fg-soft: #a8b1bd;
+          --fg-muted: #8b95a2;
+          --fg-faint: #5d6772;
+          --fg-subtle: #5d6772;
+
+          --accent: #e89b4e;
+          --accent-ink: #14181e;
+          --ok: #62c78e;
+
+          --src-claude: #ef8459;
+          --src-codex: #6db4f5;
+          --src-opencode: #b893f0;
+          --src-default: #8b95a2;
+
+          --shadow-rgb: 0, 0, 0;
         }
       }
 
-      *, *::before, *::after {
+      *,
+      *::before,
+      *::after {
         box-sizing: border-box;
       }
 
-      html, body {
+      html,
+      body {
         margin: 0;
         min-height: 100%;
         overflow-x: hidden;
@@ -88,8 +155,10 @@ const fullTitle = title === "sessions" ? title : `${title} — sessions`;
         color: var(--fg);
         font-family: var(--font-mono);
         font-size: 0.875rem;
+        line-height: 1.55;
         background: var(--bg);
-        line-height: 1.5;
+        font-variant-numeric: tabular-nums;
+        -webkit-font-smoothing: antialiased;
       }
 
       a {
@@ -97,46 +166,231 @@ const fullTitle = title === "sessions" ? title : `${title} — sessions`;
         text-decoration: none;
       }
 
-      a:hover {
-        color: var(--accent);
+      ::selection {
+        background: color-mix(in srgb, var(--accent) 28%, transparent);
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
       }
 
       .shell {
-        max-width: 1280px;
+        width: 100%;
+        max-width: var(--shell-max);
         margin: 0 auto;
-        padding: 0 1rem;
+        padding: 0 1.25rem;
       }
 
+      .shell--narrow {
+        max-width: 880px;
+      }
+
+      /* ---------- top bar ---------- */
       .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 50;
+        background: color-mix(in srgb, var(--bg) 86%, transparent);
+        backdrop-filter: blur(10px);
         border-bottom: 1px solid var(--border);
-        padding: 0.75rem 0;
       }
 
-      .site-header a {
-        font-weight: 600;
+      .site-header .shell {
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+        height: 3.25rem;
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55rem;
+        font-weight: 700;
+        font-size: 0.85rem;
+        letter-spacing: 0.04em;
+        color: var(--fg-strong);
+      }
+
+      .brand-mark {
+        display: inline-grid;
+        place-items: center;
+        width: 1.35rem;
+        height: 1.35rem;
+        border-radius: 4px;
+        background: var(--accent);
+        color: var(--accent-ink);
         font-size: 0.8rem;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--fg-2);
+        font-weight: 800;
+        line-height: 1;
       }
 
-      .site-header a:hover {
-        color: var(--fg);
+      .site-nav {
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        margin-left: auto;
+      }
+
+      .site-nav a {
+        padding: 0.3rem 0.7rem;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        color: var(--fg-muted);
+        border: 1px solid transparent;
+      }
+
+      .site-nav a:hover {
+        color: var(--fg-strong);
+        background: var(--surface-soft);
+      }
+
+      .site-nav a[aria-current="page"] {
+        color: var(--fg-strong);
+        background: var(--surface);
+        border-color: var(--border);
       }
 
       .site-main {
-        padding: 1.5rem 0 4rem;
+        padding: 1.75rem 0 5rem;
+      }
+
+      /* ---------- shared primitives ---------- */
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+      }
+
+      .btn {
+        font: inherit;
+        font-size: 0.8rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        color: var(--fg);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 0.42rem 0.8rem;
+        cursor: pointer;
+        text-decoration: none;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .btn:hover {
+        border-color: var(--border-strong);
+        background: var(--surface-elev);
+        color: var(--fg-strong);
+      }
+
+      .btn--primary {
+        background: var(--fg-strong);
+        border-color: var(--fg-strong);
+        color: var(--bg);
+      }
+
+      .btn--primary:hover {
+        background: var(--fg);
+        border-color: var(--fg);
+        color: var(--bg);
+      }
+
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        font-size: 0.7rem;
+        line-height: 1;
+        padding: 0.28rem 0.5rem;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: var(--surface);
+        color: var(--fg-soft);
+        white-space: nowrap;
+      }
+
+      .src-dot {
+        width: 0.5rem;
+        height: 0.5rem;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: var(--src-default);
+      }
+
+      [data-source="claude"] .src-dot,
+      .src-dot[data-source="claude"] {
+        background: var(--src-claude);
+      }
+
+      [data-source="codex"] .src-dot,
+      .src-dot[data-source="codex"] {
+        background: var(--src-codex);
+      }
+
+      [data-source="opencode"] .src-dot,
+      .src-dot[data-source="opencode"] {
+        background: var(--src-opencode);
+      }
+
+      .page-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 0.75rem 1.5rem;
+        margin-bottom: 1.5rem;
+      }
+
+      .page-head h1 {
+        margin: 0;
+        font-size: 1.45rem;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        color: var(--fg-strong);
+        line-height: 1.2;
+      }
+
+      .page-head .page-sub {
+        margin: 0.35rem 0 0;
+        color: var(--fg-muted);
+        font-size: 0.8rem;
+      }
+
+      input,
+      select,
+      textarea,
+      button {
+        font-family: inherit;
+      }
+
+      @media (max-width: 640px) {
+        .shell {
+          padding: 0 0.9rem;
+        }
+
+        .site-main {
+          padding-top: 1.25rem;
+        }
       }
     </style>
   </head>
   <body>
     <header class="site-header">
       <div class="shell">
-        <a href="/">← sessions</a>
+        <a class="brand" href="/">
+          <span class="brand-mark">»</span>
+          logbook
+        </a>
+        <nav class="site-nav" aria-label="Primary">
+          <a href="/" aria-current={onSessions ? "page" : undefined}>sessions</a>
+          <a href="/models" aria-current={onModels ? "page" : undefined}>models</a>
+        </nav>
       </div>
     </header>
     <main class="site-main">
-      <div class="shell">
+      <div class={width === "narrow" ? "shell shell--narrow" : "shell"}>
         <slot />
       </div>
     </main>

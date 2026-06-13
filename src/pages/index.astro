@@ -2,22 +2,43 @@
 import Layout from "../layouts/Layout.astro";
 import {
   formatCompactNumber,
+  formatDuration,
   formatInteger,
   formatSessionDate,
   getActiveTokenTotal,
+  getSessionDurationMs,
+  normalizeModelName,
+  parseSessionDate,
   summarizePath,
 } from "../lib/sessions";
+import { estimateSessionCost, formatCurrency } from "../lib/model-pricing";
 import { listRuntimeSessions } from "../lib/runtime-sessions";
 
 export const prerender = false;
 
 const sessions = await listRuntimeSessions();
-const sourceOptions = [...new Set(sessions.map((session) => session.source))].sort();
+const modelFilterValue = (model: string | undefined) => {
+  const normalized = normalizeModelName(model);
+  return normalized ? `model:${normalized}` : "missing-model";
+};
+const modelOptions = [...new Set(sessions.map((session) => normalizeModelName(session.model)))].sort((a, b) => {
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  return a.localeCompare(b);
+});
 
 const totalInput = sessions.reduce((sum, session) => sum + session.usage.input_tokens, 0);
 const totalOutput = sessions.reduce((sum, session) => sum + session.usage.output_tokens, 0);
 const totalCacheRead = sessions.reduce((sum, session) => sum + session.usage.cache_read_input_tokens, 0);
 const totalCacheWrite = sessions.reduce((sum, session) => sum + session.usage.cache_creation_input_tokens, 0);
+const totalCost = sessions.reduce((sum, session) => sum + estimateSessionCost(session.model, session.usage), 0);
+
+const knownSources = new Set(["claude", "codex", "opencode"]);
+const sourceKey = (source: string) => {
+  const normalized = (source || "").trim().toLowerCase();
+  return knownSources.has(normalized) ? normalized : "default";
+};
 
 const buildSearchText = (session: (typeof sessions)[number]) =>
   [
@@ -26,6 +47,7 @@ const buildSearchText = (session: (typeof sessions)[number]) =>
     session.project,
     session.cwd,
     session.model,
+    normalizeModelName(session.model),
     session.source,
   ]
     .filter(Boolean)
@@ -34,269 +56,527 @@ const buildSearchText = (session: (typeof sessions)[number]) =>
 ---
 
 <Layout title="sessions">
-  <div class="stats-bar">
-    <span>{formatInteger(sessions.length)} sessions</span>
-    <span class="stat-sep">/</span>
-    <span>{formatCompactNumber(totalInput + totalOutput)} tokens</span>
-    <span class="stat-detail">({formatCompactNumber(totalInput)} in, {formatCompactNumber(totalOutput)} out)</span>
-    <span class="stat-sep">/</span>
-    <span>{formatCompactNumber(totalCacheRead)} cache read</span>
-    <span class="stat-sep">/</span>
-    <span>{formatCompactNumber(totalCacheWrite)} cache write</span>
-  </div>
+  <header class="page-head">
+    <div>
+      <h1>sessions</h1>
+      <p class="page-sub">every agent transcript, in one ledger</p>
+    </div>
+  </header>
 
-  <div class="filter-bar">
-    <input
-      id="session-search"
-      type="search"
-      placeholder="search..."
-      autocomplete="off"
-    />
-    <select id="session-source">
-      <option value="">all sources</option>
-      {sourceOptions.map((source) => <option value={source}>{source}</option>)}
+  <section class="stat-strip" aria-label="Aggregate usage">
+    <div class="stat-card panel">
+      <span class="stat-label">sessions</span>
+      <span class="stat-value" id="stats-sessions">{formatInteger(sessions.length)}</span>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-label">tokens</span>
+      <span class="stat-value" id="stats-tokens">{formatCompactNumber(totalInput + totalOutput)}</span>
+      <span class="stat-sub" id="stats-token-detail">{formatCompactNumber(totalInput)} in · {formatCompactNumber(totalOutput)} out</span>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-label">cache read</span>
+      <span class="stat-value" id="stats-cache-read">{formatCompactNumber(totalCacheRead)}</span>
+    </div>
+    <div class="stat-card panel">
+      <span class="stat-label">cache write</span>
+      <span class="stat-value" id="stats-cache-write">{formatCompactNumber(totalCacheWrite)}</span>
+    </div>
+    <div class="stat-card panel stat-card--cost">
+      <span class="stat-label">est. spend</span>
+      <span class="stat-value" id="stats-cost">{formatCurrency(totalCost)}</span>
+    </div>
+  </section>
+
+  <div class="toolbar">
+    <div class="search-wrap">
+      <svg class="search-glyph" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+        <circle cx="7" cy="7" r="4.5" />
+        <line x1="10.5" y1="10.5" x2="14" y2="14" />
+      </svg>
+      <input
+        id="session-search"
+        type="search"
+        placeholder="search title, project, model…"
+        autocomplete="off"
+      />
+      <kbd class="search-kbd" aria-hidden="true">/</kbd>
+    </div>
+    <select id="session-model" aria-label="Filter by model">
+      <option value="">all models</option>
+      {modelOptions.map((model) => (
+        <option value={modelFilterValue(model)}>{model || "unknown model"}</option>
+      ))}
     </select>
-    <span class="result-count" id="results-count">{formatInteger(sessions.length)}</span>
+    <select id="session-sort" aria-label="Sort sessions">
+      <option value="newest">newest first</option>
+      <option value="oldest">oldest first</option>
+      <option value="duration">longest duration</option>
+      <option value="tokens">most tokens</option>
+      <option value="turns">most turns</option>
+      <option value="cost">highest cost</option>
+      <option value="cache-read">most cache read</option>
+      <option value="title">title a–z</option>
+      <option value="project">project a–z</option>
+    </select>
+    <span class="result-count"><span id="results-count">{formatInteger(sessions.length)}</span> shown</span>
   </div>
 
-  <ul class="session-list" id="session-list">
+  <ol class="log" id="session-list">
     {sessions.map((session) => {
       const activeTokens = getActiveTokenTotal(session.usage);
+      const cost = estimateSessionCost(session.model, session.usage);
       const searchText = buildSearchText(session);
+      const durationMs = getSessionDurationMs(session.date, session.end_date);
+      const durationLabel = formatDuration(durationMs);
+      const sortDate = parseSessionDate(session.end_date || session.date)?.getTime() ?? 0;
 
       return (
         <li
-          class="session-row"
+          class="log-row"
+          data-source={sourceKey(session.source)}
           data-search={searchText}
-          data-source={session.source}
+          data-model={modelFilterValue(session.model)}
+          data-date={sortDate}
+          data-duration={durationMs}
+          data-turns={session.turn_count}
+          data-title={session.title.toLowerCase()}
+          data-project={session.project.toLowerCase()}
+          data-input={session.usage.input_tokens}
+          data-output={session.usage.output_tokens}
+          data-cache-read={session.usage.cache_read_input_tokens}
+          data-cache-write={session.usage.cache_creation_input_tokens}
+          data-cost={cost}
         >
-          <a href={`/session/${session.id}`} class="session-link">
-            <div class="session-main">
-              <span class="session-title">{session.title}</span>
-              {session.summary && (
-                <span class="session-summary">{session.summary}</span>
-              )}
+          <a href={`/session/${session.id}`} class="log-link">
+            <div class="log-when">
+              <time class="log-date">{formatSessionDate(session.end_date || session.date)}</time>
+              {durationLabel && <span class="log-duration">{durationLabel}</span>}
             </div>
-            <div class="session-meta">
-              {session.model && <span class="tag">{session.model}</span>}
-
-              <span class="meta-text">{formatCompactNumber(activeTokens)}</span>
-              <span class="meta-text">{formatSessionDate(session.end_date || session.date)}</span>
-              {session.project && <span class="meta-text project">{summarizePath(session.project)}</span>}
+            <div class="log-body">
+              <span class="log-title">
+                <span class="src-dot" title={session.source}></span>
+                {session.title}
+              </span>
+              {session.summary && <span class="log-summary">{session.summary}</span>}
+              {session.project && <span class="log-project">{summarizePath(session.project)}</span>}
+            </div>
+            <div class="log-meta">
+              {session.model && <span class="chip">{normalizeModelName(session.model)}</span>}
+              {session.turn_count > 0 && <span class="log-turns">{formatInteger(session.turn_count)} {session.turn_count === 1 ? "turn" : "turns"}</span>}
+              <span class="log-tokens">{formatCompactNumber(activeTokens)} tok</span>
+              {cost > 0 && <span class="log-cost">{formatCurrency(cost)}</span>}
             </div>
           </a>
         </li>
       );
     })}
-  </ul>
+  </ol>
 
   <div class="empty-state" id="empty-state" hidden>
-    No matches.
+    <p>nothing matches that filter.</p>
   </div>
 </Layout>
 
 <style is:global>
-  .stats-bar {
-    color: var(--fg-3);
-    font-size: 0.8rem;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--border);
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.5rem;
-    align-items: baseline;
-  }
-
-  .stat-sep {
-    color: var(--border);
-  }
-
-  .stat-detail {
-    color: var(--fg-3);
-  }
-
-  .filter-bar {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    padding: 0.75rem 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .filter-bar input,
-  .filter-bar select {
-    font: inherit;
-    font-size: 0.85rem;
-    color: var(--fg);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0.4rem 0.6rem;
-  }
-
-  .filter-bar input {
-    flex: 1;
-    min-width: 0;
-  }
-
-  .filter-bar input:focus,
-  .filter-bar select:focus {
-    outline: none;
-    border-color: var(--fg-3);
-  }
-
-  .result-count {
-    color: var(--fg-3);
-    font-size: 0.8rem;
-    margin-left: auto;
-    flex-shrink: 0;
-  }
-
-  .session-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  .stat-strip {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.6rem;
+    margin-bottom: 1.25rem;
   }
 
-  .session-row {
-    border-bottom: 1px solid var(--border);
-    border-right: 1px solid var(--border);
-    min-width: 0;
-  }
-
-  .session-row:nth-child(2n) {
-    border-right: none;
-  }
-
-  .session-link {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    height: 100%;
-    padding: 0.6rem 0.6rem;
-    text-decoration: none;
-    color: inherit;
-    min-width: 0;
-  }
-
-  .session-link:hover {
-    color: inherit;
-  }
-
-  .session-link:hover .session-title {
-    color: var(--accent);
-  }
-
-  .session-main {
+  .stat-card {
     display: flex;
     flex-direction: column;
     gap: 0.15rem;
-    margin-bottom: 0.3rem;
+    padding: 0.75rem 0.9rem;
+    min-width: 0;
   }
 
-  .session-title {
-    font-weight: 500;
+  .stat-label {
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--fg-faint);
+  }
+
+  .stat-value {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--fg-strong);
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .stat-sub {
+    font-size: 0.7rem;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .stat-card--cost .stat-value {
+    color: var(--ok);
+  }
+
+  /* ---------- toolbar ---------- */
+  .toolbar {
+    position: sticky;
+    top: 3.25rem;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.65rem 0;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 0.25rem;
+  }
+
+  .search-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  .search-glyph {
+    position: absolute;
+    left: 0.7rem;
+    width: 0.9rem;
+    height: 0.9rem;
+    color: var(--fg-faint);
+    pointer-events: none;
+  }
+
+  .search-kbd {
+    position: absolute;
+    right: 0.6rem;
+    font-family: inherit;
+    font-size: 0.65rem;
+    color: var(--fg-faint);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0.05rem 0.35rem;
+    background: var(--surface-soft);
+    pointer-events: none;
+  }
+
+  .toolbar input[type="search"] {
+    width: 100%;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 2.2rem 0.45rem 2rem;
+  }
+
+  .toolbar select {
+    font: inherit;
+    font-size: 0.8rem;
+    color: var(--fg);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 0.45rem 0.6rem;
+    max-width: 14rem;
+  }
+
+  .toolbar input:focus,
+  .toolbar select:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .result-count {
+    flex-shrink: 0;
+    font-size: 0.75rem;
+    color: var(--fg-faint);
+  }
+
+  /* ---------- ledger ---------- */
+  .log {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .log-row {
+    border-bottom: 1px solid var(--border-soft);
+  }
+
+  .log-link {
+    display: grid;
+    grid-template-columns: 7.25rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    padding: 0.7rem 0.6rem;
+    margin: 0 -0.6rem;
+    border-radius: var(--radius-sm);
+    transition: background 100ms ease;
+  }
+
+  .log-link:hover {
+    background: var(--surface);
+  }
+
+  .log-when {
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+  }
+
+  .log-date {
+    font-size: 0.72rem;
+    color: var(--fg-faint);
+    white-space: nowrap;
+  }
+
+  .log-duration {
+    font-size: 0.68rem;
+    color: var(--fg-faint);
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+
+  .log-turns {
+    white-space: nowrap;
+  }
+
+  .log-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+  }
+
+  .log-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
     font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--fg-strong);
     line-height: 1.4;
     overflow-wrap: break-word;
     word-break: break-word;
   }
 
-  .session-summary {
-    color: var(--fg-2);
-    font-size: 0.8rem;
-    line-height: 1.4;
+  .log-title .src-dot {
+    position: relative;
+    top: -1px;
+    align-self: center;
+  }
+
+  .log-link:hover .log-title {
+    color: var(--accent);
+  }
+
+  .log-summary {
+    color: var(--fg-muted);
+    font-size: 0.78rem;
+    line-height: 1.45;
+    padding-left: 1rem;
     display: -webkit-box;
     -webkit-line-clamp: 1;
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
 
-  .session-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.6rem;
-    align-items: center;
-    font-size: 0.75rem;
-    color: var(--fg-3);
-  }
-
-  .tag {
+  .log-project {
+    padding-left: 1rem;
     font-size: 0.7rem;
-    padding: 0.1rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 3px;
-    color: var(--fg-3);
-    letter-spacing: 0.02em;
-  }
-
-  .meta-text {
+    color: var(--fg-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .meta-text.project {
-    color: var(--fg-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 200px;
+  .log-meta {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.6rem;
+    font-size: 0.74rem;
+    color: var(--fg-muted);
+    white-space: nowrap;
+  }
+
+  .log-tokens {
+    min-width: 5.2ch;
+    text-align: right;
+  }
+
+  .log-cost {
+    min-width: 6ch;
+    text-align: right;
+    color: var(--ok);
+    font-weight: 600;
   }
 
   .empty-state {
-    padding: 3rem 0;
+    padding: 4rem 0;
     text-align: center;
-    color: var(--fg-3);
+    color: var(--fg-faint);
   }
 
-  @media (max-width: 800px) {
-    .session-list {
-      grid-template-columns: 1fr;
-    }
-
-    .session-row {
-      border-right: none;
+  @media (max-width: 960px) {
+    .stat-strip {
+      grid-template-columns: repeat(3, 1fr);
     }
   }
 
-  @media (max-width: 640px) {
-    .stats-bar {
-      font-size: 0.75rem;
+  @media (max-width: 720px) {
+    .log-link {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.3rem;
+      padding: 0.75rem 0.4rem;
+      margin: 0 -0.4rem;
     }
 
-    .session-meta {
-      font-size: 0.7rem;
+    .log-when {
+      order: 3;
+      flex-direction: row;
+      gap: 0.6rem;
     }
 
-    .meta-text.project {
+    .log-meta {
+      order: 2;
+      flex-wrap: wrap;
+      justify-content: flex-start;
+    }
+
+    .log-tokens,
+    .log-cost {
+      min-width: 0;
+      text-align: left;
+    }
+
+    .log-project {
       display: none;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .stat-strip {
+      grid-template-columns: repeat(2, 1fr);
+    }
+
+    .stat-card--cost {
+      grid-column: span 2;
+    }
+
+    .search-kbd {
+      display: none;
+    }
+
+    .toolbar {
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .search-wrap {
+      flex: 1 1 100%;
+    }
+
+    .toolbar select {
+      flex: 1;
+      max-width: none;
+      min-width: 0;
     }
   }
 </style>
 
 <script is:inline>
   const searchInput = document.querySelector("#session-search");
-  const sourceSelect = document.querySelector("#session-source");
+  const modelSelect = document.querySelector("#session-model");
+  const sortSelect = document.querySelector("#session-sort");
+  const sessionList = document.querySelector("#session-list");
   const rows = Array.from(document.querySelectorAll("[data-search]"));
   const results = document.querySelector("#results-count");
   const emptyState = document.querySelector("#empty-state");
+  const statsSessions = document.querySelector("#stats-sessions");
+  const statsTokens = document.querySelector("#stats-tokens");
+  const statsTokenDetail = document.querySelector("#stats-token-detail");
+  const statsCacheRead = document.querySelector("#stats-cache-read");
+  const statsCacheWrite = document.querySelector("#stats-cache-write");
+  const statsCost = document.querySelector("#stats-cost");
+
+  const formatInteger = (value) => value.toLocaleString("en-US");
+  const formatCompactNumber = (value) =>
+    new Intl.NumberFormat("en-US", {
+      notation: "compact",
+      maximumFractionDigits: value >= 1_000_000 ? 1 : 0,
+    }).format(value);
+  const readNumber = (value) => Number(value || 0);
+  const formatCurrency = (value) =>
+    new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      minimumFractionDigits: value >= 100 ? 0 : 2,
+      maximumFractionDigits: value >= 100 ? 0 : 2,
+    }).format(value);
 
   const updateResults = () => {
     const search = (searchInput?.value ?? "").trim().toLowerCase();
-    const source = sourceSelect?.value ?? "";
+    const model = modelSelect?.value ?? "";
 
     let visible = 0;
+    let input = 0;
+    let output = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let cost = 0;
+
     for (const row of rows) {
       const matchesSearch = !search || row.dataset.search?.includes(search);
-      const matchesSource = !source || row.dataset.source === source;
-      const shouldShow = matchesSearch && matchesSource;
+      const matchesModel = !model || row.dataset.model === model;
+      const shouldShow = matchesSearch && matchesModel;
       row.hidden = !shouldShow;
-      if (shouldShow) visible += 1;
+      if (shouldShow) {
+        visible += 1;
+        input += readNumber(row.dataset.input);
+        output += readNumber(row.dataset.output);
+        cacheRead += readNumber(row.dataset.cacheRead);
+        cacheWrite += readNumber(row.dataset.cacheWrite);
+        cost += readNumber(row.dataset.cost);
+      }
     }
 
     if (results) {
-      results.textContent = visible.toLocaleString("en-US");
+      results.textContent = formatInteger(visible);
+    }
+
+    if (statsSessions) {
+      statsSessions.textContent = formatInteger(visible);
+    }
+
+    if (statsTokens) {
+      statsTokens.textContent = formatCompactNumber(input + output);
+    }
+
+    if (statsTokenDetail) {
+      statsTokenDetail.textContent = `${formatCompactNumber(input)} in · ${formatCompactNumber(output)} out`;
+    }
+
+    if (statsCacheRead) {
+      statsCacheRead.textContent = formatCompactNumber(cacheRead);
+    }
+
+    if (statsCacheWrite) {
+      statsCacheWrite.textContent = formatCompactNumber(cacheWrite);
+    }
+
+    if (statsCost) {
+      statsCost.textContent = formatCurrency(cost);
     }
 
     if (emptyState) {
@@ -304,6 +584,45 @@ const buildSearchText = (session: (typeof sessions)[number]) =>
     }
   };
 
+  const sorters = {
+    newest: (a, b) => readNumber(b.dataset.date) - readNumber(a.dataset.date),
+    oldest: (a, b) => readNumber(a.dataset.date) - readNumber(b.dataset.date),
+    duration: (a, b) => readNumber(b.dataset.duration) - readNumber(a.dataset.duration),
+    tokens: (a, b) =>
+      readNumber(b.dataset.input) + readNumber(b.dataset.output) -
+      (readNumber(a.dataset.input) + readNumber(a.dataset.output)),
+    turns: (a, b) => readNumber(b.dataset.turns) - readNumber(a.dataset.turns),
+    cost: (a, b) => readNumber(b.dataset.cost) - readNumber(a.dataset.cost),
+    "cache-read": (a, b) => readNumber(b.dataset.cacheRead) - readNumber(a.dataset.cacheRead),
+    title: (a, b) => (a.dataset.title ?? "").localeCompare(b.dataset.title ?? ""),
+    project: (a, b) => (a.dataset.project ?? "").localeCompare(b.dataset.project ?? ""),
+  };
+
+  const applySort = () => {
+    if (!sessionList) {
+      return;
+    }
+    const sorter = sorters[sortSelect?.value ?? "newest"] ?? sorters.newest;
+    const sorted = [...rows].sort((a, b) => sorter(a, b) || sorters.newest(a, b));
+    for (const row of sorted) {
+      sessionList.appendChild(row);
+    }
+  };
+
   searchInput?.addEventListener("input", updateResults);
-  sourceSelect?.addEventListener("change", updateResults);
+  modelSelect?.addEventListener("change", updateResults);
+  sortSelect?.addEventListener("change", applySort);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    const target = event.target;
+    const tag = target instanceof HTMLElement ? target.tagName : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return;
+    }
+    event.preventDefault();
+    searchInput?.focus();
+  });
 </script>
